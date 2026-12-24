@@ -7,21 +7,13 @@
 ![macOS 15+](https://img.shields.io/badge/macOS-15%2B-111827?logo=apple)
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
 
-## Screenshots
+## Preview
 
-<p>
-  <img src="Docs/screenshots/02-player.png" width="49%" alt="Expanded music player">
-  <img src="Docs/screenshots/04-lyrics.png" width="49%" alt="Floating player and synchronized lyrics">
-</p>
-
-<p>
-  <img src="Docs/screenshots/06-lock-screen.png" width="49%" alt="Lock screen music player">
-  <img src="Docs/screenshots/01-compact.png" width="49%" alt="Compact Dynamic Island">
-</p>
-
-<p align="center">
-  <img src="Docs/screenshots/03-captions.png" width="72%" alt="Live synchronized captions">
-</p>
+<div align="center">
+  <img src="Docs/screenshots/02-player.png" alt="Dynamic Island expanded player" width="48%">
+  &nbsp;&nbsp;
+  <img src="Docs/screenshots/04-lyrics.png" alt="Synchronized lyrics and player HUD" width="48%">
+</div>
 
 ## Features
 
