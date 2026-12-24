@@ -10,9 +10,9 @@
 ## Preview
 
 <div align="center">
-  <img src="Docs/screenshots/02-player.png" alt="Dynamic Island expanded player" width="48%">
-  &nbsp;&nbsp;
-  <img src="Docs/screenshots/04-lyrics.png" alt="Synchronized lyrics and player HUD" width="48%">
+  <img src="Docs/screenshots/06-lock-screen-lyrics-a.png" alt="Lock screen player and synchronized lyrics" width="49%">
+  &nbsp;
+  <img src="Docs/screenshots/07-lock-screen-lyrics-b.png" alt="Lock screen karaoke lyrics" width="49%">
 </div>
 
 ## Features
