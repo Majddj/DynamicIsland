@@ -4,16 +4,33 @@ import Foundation
 import Observation
 import SwiftUI
 
+enum PlaybackRepeatMode: Int {
+    case off = 0
+    case one = 1
+    case all = 2
+
+    var next: PlaybackRepeatMode {
+        switch self {
+        case .off: .all
+        case .all: .one
+        case .one: .off
+        }
+    }
+}
+
 @Observable
 final class NowPlayingService {
     var onTrackChanged: ((String, String, TimeInterval) -> Void)?
     var info = NowPlayingInfo()
+    private(set) var isShuffleEnabled = false
+    private(set) var repeatMode: PlaybackRepeatMode = .off
     var lastTransitionForward: Bool = true
     var isLoadingArtwork: Bool = false
     var artworkGeneration: Int = 0
     var trackChangeCount: Int = 0
     private var lastNonEmptyTitle: String = ""
     private var lastNotifiedTrackKey: String = ""
+    private var artworkLookupTask: Task<Void, Never>?
     var favoriteTracks: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "favoriteTracks") ?? [])
 
     private var currentTrackKey: String {
@@ -427,13 +444,21 @@ final class NowPlayingService {
                     payload["duration"] = dict["kMRMediaRemoteNowPlayingInfoDuration"] as? Double ?? 0
                     payload["elapsed"] = dict["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double ?? 0
                     payload["rate"] = dict["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? Double ?? 0
+                    if let mode = dict["kMRMediaRemoteNowPlayingInfoShuffleMode"] as? Int {
+                        payload["shuffleMode"] = mode
+                    }
+                    if let mode = dict["kMRMediaRemoteNowPlayingInfoRepeatMode"] as? Int {
+                        payload["repeatMode"] = mode
+                    }
                     if let ts = dict["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date {
                         payload["timestamp"] = ts.timeIntervalSince1970
                     }
                     if let artData = dict["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data, !artData.isEmpty {
                         pendingArtworkTitle = ""
                         artworkRetries = 0
-                        let key = "\\(title)-\\(artData.count)"
+                        let artist = dict["kMRMediaRemoteNowPlayingInfoArtist"] as? String ?? ""
+                        let album = dict["kMRMediaRemoteNowPlayingInfoAlbum"] as? String ?? ""
+                        let key = "\\(title)-\\(artist)-\\(album)-\\(artData.count)"
                         if key != lastArtworkKey {
                             lastArtworkKey = key
                             payload["artwork"] = artData.base64EncodedString()
@@ -488,6 +513,10 @@ final class NowPlayingService {
                         _ = mrSendCmd(4, nil)
                     case "prev":
                         _ = mrSendCmd(5, nil)
+                    case "shuffle":
+                        _ = mrSendCmd(6, nil)
+                    case "repeat":
+                        _ = mrSendCmd(7, nil)
                     case "seek":
                         if parts.count > 1, let sec = Double(parts[1]) {
                             mrSetElapsed(sec)
@@ -568,6 +597,12 @@ final class NowPlayingService {
         let elapsed = dict["elapsed"] as? Double ?? 0
         let rate = dict["rate"] as? Double ?? 0
         let bundleID = dict["bundleID"] as? String
+        if let mode = dict["shuffleMode"] as? Int {
+            isShuffleEnabled = mode != 0
+        }
+        if let mode = dict["repeatMode"] as? Int, let parsedMode = PlaybackRepeatMode(rawValue: mode) {
+            repeatMode = parsedMode
+        }
         let updatedAt: Date
         if let ts = dict["timestamp"] as? Double, ts > 0 {
             updatedAt = Date(timeIntervalSince1970: ts)
@@ -593,6 +628,7 @@ final class NowPlayingService {
         if trackChanged {
             lastNotifiedTrackKey = trackKey
             syncLikedStateFromPlayer(title: title, artist: artist)
+            loadHighResolutionArtwork(title: title, artist: artist, album: album)
         }
         // Reset artwork when switching tracks so a missing cover never shows the previous track's artwork
         let currentArtwork = titleChanged ? nil : info.artwork
@@ -637,6 +673,11 @@ final class NowPlayingService {
                 let accent = img.dominantAccentColor()
                 DispatchQueue.main.async {
                     guard let self, self.info.title == title else { return }
+                    if let currentArtwork = self.info.artwork,
+                       Self.pixelSize(of: currentArtwork) >= Self.pixelSize(of: img) {
+                        self.isLoadingArtwork = false
+                        return
+                    }
                     self.info.artwork = img
                     self.info.accentColor = accent
                     self.artworkGeneration += 1
@@ -644,6 +685,114 @@ final class NowPlayingService {
                 }
             }
         }
+    }
+
+    private struct ITunesSearchResponse: Decodable {
+        struct Result: Decodable {
+            let trackName: String?
+            let artistName: String?
+            let collectionName: String?
+            let artworkUrl100: URL?
+        }
+
+        let results: [Result]
+    }
+
+    private func loadHighResolutionArtwork(title: String, artist: String, album: String) {
+        artworkLookupTask?.cancel()
+        artworkLookupTask = Task { [weak self] in
+            do {
+                var components = URLComponents(string: "https://itunes.apple.com/search")
+                components?.queryItems = [
+                    URLQueryItem(name: "term", value: "\(artist) \(title)"),
+                    URLQueryItem(name: "entity", value: "song"),
+                    URLQueryItem(name: "limit", value: "20")
+                ]
+                guard let url = components?.url else { return }
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 8
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let response = response as? HTTPURLResponse,
+                      (200..<300).contains(response.statusCode) else {
+                    NSLog("High-resolution artwork lookup failed: unexpected HTTP response")
+                    return
+                }
+                try Task.checkCancellation()
+
+                let search = try JSONDecoder().decode(ITunesSearchResponse.self, from: data)
+                let normalizedTitle = Self.normalizedMetadata(title)
+                let normalizedArtist = Self.normalizedMetadata(artist)
+                let normalizedAlbum = Self.normalizedMetadata(album)
+                let matchingResults = search.results.filter { result in
+                    guard let resultTitle = result.trackName,
+                          let resultArtist = result.artistName else { return false }
+                    let candidateTitle = Self.normalizedMetadata(resultTitle)
+                    let candidateArtist = Self.normalizedMetadata(resultArtist)
+                    return candidateTitle == normalizedTitle &&
+                        (candidateArtist == normalizedArtist ||
+                         candidateArtist.contains(normalizedArtist) ||
+                         normalizedArtist.contains(candidateArtist))
+                }
+                let matchingResult = matchingResults.first { result in
+                    guard !normalizedAlbum.isEmpty, let resultAlbum = result.collectionName else { return false }
+                    return Self.normalizedMetadata(resultAlbum) == normalizedAlbum
+                } ?? matchingResults.first
+                guard let artworkURL = matchingResult?.artworkUrl100,
+                      let highResolutionURL = Self.highResolutionArtworkURL(from: artworkURL) else { return }
+
+                let (imageData, imageResponse) = try await URLSession.shared.data(from: highResolutionURL)
+                guard let imageResponse = imageResponse as? HTTPURLResponse,
+                      (200..<300).contains(imageResponse.statusCode),
+                      let image = NSImage(data: imageData) else {
+                    NSLog("High-resolution artwork download failed: invalid image response")
+                    return
+                }
+                try Task.checkCancellation()
+                let accent = image.dominantAccentColor()
+
+                guard let self,
+                      self.info.title == title,
+                      self.info.artist == artist else { return }
+                if let currentArtwork = self.info.artwork,
+                   Self.pixelSize(of: currentArtwork) >= Self.pixelSize(of: image) {
+                    return
+                }
+                self.info.artwork = image
+                self.info.accentColor = accent
+                self.artworkGeneration += 1
+                self.isLoadingArtwork = false
+            } catch is CancellationError {
+                return
+            } catch {
+                NSLog("High-resolution artwork lookup failed: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    private static func normalizedMetadata(_ value: String) -> String {
+        value
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) }
+            .map(String.init)
+            .joined()
+    }
+
+    private static func highResolutionArtworkURL(from url: URL) -> URL? {
+        let path = url.path.replacingOccurrences(of: "100x100bb", with: "1200x1200bb")
+        guard path != url.path else { return nil }
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.path = path
+        return components?.url
+    }
+
+    private static func pixelSize(of image: NSImage) -> Int {
+        guard let cgImage = image.cgImage(
+            forProposedRect: nil,
+            context: nil,
+            hints: nil
+        ) else { return 0 }
+        return max(cgImage.width, cgImage.height)
     }
 
     private func sendBridgeCommand(_ command: String) {
@@ -668,6 +817,16 @@ final class NowPlayingService {
         lastTransitionForward = false
         isLoadingArtwork = true
         sendBridgeCommand("prev")
+    }
+
+    func advanceRepeatMode() {
+        repeatMode = repeatMode.next
+        sendBridgeCommand("repeat")
+    }
+
+    func advanceShuffleMode() {
+        isShuffleEnabled.toggle()
+        sendBridgeCommand("shuffle")
     }
 
     func previewSeek(to seconds: TimeInterval) {

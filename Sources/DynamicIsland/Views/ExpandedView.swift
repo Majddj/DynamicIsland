@@ -324,9 +324,6 @@ struct ExpandedView: View {
                                     .font(.system(size: 14, weight: .bold))
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
-                                if viewModel.lyrics.hasLyrics {
-                                    LyricsIndicatorView(isActive: viewModel.lyrics.isEnabled)
-                                }
                             }
                             Text(info.hasTrack ? info.artist : "System Now Playing")
                                 .font(.system(size: 11.5, weight: .medium))

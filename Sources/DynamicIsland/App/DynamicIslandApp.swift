@@ -21,11 +21,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        viewModel.hudService.requestMediaKeyAccess()
         NSApp.setActivationPolicy(.accessory)
 
         notchController = NotchWindowController(viewModel: viewModel)
         viewModel.onEdgeHUD = { [weak notchController] payload in
             notchController?.showEdgeHUD(payload)
+        }
+        viewModel.onHideEdgeHUD = { [weak notchController] in
+            notchController?.hideEdgeHUD()
         }
         setupMenuBar()
 

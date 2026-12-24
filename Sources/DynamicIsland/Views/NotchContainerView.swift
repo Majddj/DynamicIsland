@@ -328,7 +328,6 @@ struct NotchContainerView: View {
             .animation(.spring(response: 0.40, dampingFraction: 0.84, blendDuration: 0.15), value: viewModel.hasDuoActivity)
             .animation(.spring(response: 0.36, dampingFraction: 0.84, blendDuration: 0.12), value: viewModel.lyrics.isEnabled)
 
-            // Floating synchronized lyrics pill directly under the Dynamic Island
             if viewModel.lyrics.isEnabled, viewModel.nowPlaying.info.hasTrack,
                currentState != .lockScreen, currentState != .expanded(.player) {
                 FloatingLyricsPill(viewModel: viewModel)
@@ -381,7 +380,7 @@ struct KaraokeLyricText: View {
             .lineLimit(lineLimit)
             .foregroundStyle(.white.opacity(revealed ? 1.0 : 0.35))
             .onAppear {
-                withAnimation(.easeOut(duration: 0.28)) {
+                withAnimation(.easeOut(duration: 0.1)) {
                     revealed = true
                 }
             }
@@ -406,8 +405,10 @@ struct LyricsIndicatorView: View {
 
 struct LiveLyricsCaption: View {
     let viewModel: IslandViewModel
+    var fontScale: CGFloat = 1
+    var rowSpacing: CGFloat = 42
+    var transitionDuration: Double = 0.1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let rowSpacing: CGFloat = 26
 
     private struct CaptionRow: Identifiable {
         let id: Int
@@ -427,7 +428,7 @@ struct LiveLyricsCaption: View {
                 ZStack {
                     ForEach(rows) { row in
                         let relativeIndex = row.id - lines.index
-                        line(row.text, active: relativeIndex == 0)
+                        line(row.text, active: relativeIndex == 0, isFollowing: relativeIndex > 0)
                             .offset(y: CGFloat(relativeIndex) * rowSpacing)
                             .transition(reduceMotion ? .identity : .asymmetric(
                                 insertion: .offset(y: rowSpacing).combined(with: .opacity),
@@ -437,22 +438,22 @@ struct LiveLyricsCaption: View {
                 }
                 .frame(height: rowSpacing * 3)
                 .clipped()
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: lines.index)
+                .animation(reduceMotion ? nil : .easeInOut(duration: transitionDuration), value: lines.index)
             } else {
                 line(lyrics.statusMessage ?? "No captions available", active: false)
             }
         }
     }
 
-    private func line(_ text: String, active: Bool) -> some View {
+    private func line(_ text: String, active: Bool, isFollowing: Bool = false) -> some View {
         Text(text)
-            .font(.system(size: active ? 17 : 14, weight: active ? .bold : .semibold))
+            .font(.system(size: (active ? 17 : 14) * fontScale, weight: active ? .bold : .semibold))
             .foregroundStyle(.white.opacity(active ? 1 : 0.38))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .lineLimit(active ? 2 : 1)
+            .minimumScaleFactor(active ? 1 : 0.8)
             .frame(maxWidth: .infinity)
             .frame(height: rowSpacing)
-            .blur(radius: active ? 0 : 0.65)
+            .blur(radius: active ? 0 : (isFollowing ? 2.8 : 0.65))
     }
 }
 
@@ -493,7 +494,7 @@ private struct FloatingLyricsPill: View {
                         .foregroundStyle(.white.opacity(0.5))
                 }
             }
-            .animation(.easeOut(duration: 0.22), value: viewModel.lyrics.activeLines(at: elapsed, duration: info.duration)?.current)
+            .animation(.easeOut(duration: 0.1), value: viewModel.lyrics.activeLines(at: elapsed, duration: info.duration)?.current)
             .padding(.horizontal, 16)
             .padding(.vertical, 7)
             .frame(maxWidth: 420)

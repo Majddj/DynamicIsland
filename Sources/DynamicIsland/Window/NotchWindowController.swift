@@ -132,6 +132,7 @@ final class NotchWindowController {
     private let viewModel: IslandViewModel
     private let overlaySpaceBridge = SkyLightLockScreenBridge(level: 100)
     private let lockScreenBridge = SkyLightLockScreenBridge(level: 400)
+    private var lockScreenPresentationTask: Task<Void, Never>?
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var frameSyncTimer: Timer?
@@ -177,6 +178,7 @@ final class NotchWindowController {
 
     deinit {
         edgeHUDDismissTask?.cancel()
+        lockScreenPresentationTask?.cancel()
         frameSyncTimer?.invalidate()
         if let m = globalMouseMonitor { NSEvent.removeMonitor(m) }
         if let m = localMouseMonitor { NSEvent.removeMonitor(m) }
@@ -364,6 +366,11 @@ final class NotchWindowController {
         }
     }
 
+    func hideEdgeHUD() {
+        edgeHUDDismissTask?.cancel()
+        edgeHUDPanel?.orderOut(nil)
+    }
+
     private func syncPanelFrameForCurrentState() {
         guard let panel else { return }
         let geom = NotchGeometry.current(for: targetScreen())
@@ -390,9 +397,9 @@ final class NotchWindowController {
 
     @objc private func screenLockStateChanged(_ notification: Notification) {
         let locked = (notification.object as? Bool) ?? false
+        lockScreenPresentationTask?.cancel()
         if locked {
-            panel?.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)) + 10)
-            panel?.orderFrontRegardless()
+            panel?.orderOut(nil)
             showLockScreenMusicCard()
         } else {
             hideLockScreenMusicCard()
@@ -413,18 +420,20 @@ final class NotchWindowController {
             lockMusicPanel = p
         } else {
             lockMusicPanel?.setFrame(rect, display: true)
+            (lockMusicPanel?.contentView as? NSHostingView<LockScreenMusicCardView>)?.rootView =
+                LockScreenMusicCardView(viewModel: viewModel)
         }
 
         lockMusicPanel?.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)) + 10)
-        if let winNum = lockMusicPanel?.windowNumber {
-            lockScreenBridge.attach(windowNumber: winNum)
-        }
         lockMusicPanel?.orderFrontRegardless()
+        if let windowNumber = lockMusicPanel?.windowNumber {
+            lockScreenBridge.attach(windowNumber: windowNumber)
+        }
     }
 
     private func hideLockScreenMusicCard() {
-        if let winNum = lockMusicPanel?.windowNumber {
-            lockScreenBridge.detach(windowNumber: winNum)
+        if let windowNumber = lockMusicPanel?.windowNumber {
+            lockScreenBridge.detach(windowNumber: windowNumber)
         }
         lockMusicPanel?.orderOut(nil)
     }

@@ -11,6 +11,7 @@ import SwiftUI
 final class SystemHUDService {
     var onHUD: ((HUDPayload) -> Void)?
     var outputDevices: [AudioOutputDevice] = []
+    private(set) var mediaKeyTapActive = false
     var currentVolume: Float = 0.5
     var isMuted: Bool = false
     var defaultOutputIcon: String {
@@ -50,6 +51,15 @@ final class SystemHUDService {
         setupBluetoothObserver()
         setupFocusObserver()
         refreshAudioOutputDevices()
+    }
+
+    func requestMediaKeyAccess() {
+        guard !CGPreflightListenEventAccess() else {
+            _ = installMediaKeyTap()
+            return
+        }
+        _ = CGRequestListenEventAccess()
+        _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
     }
 
     deinit {
@@ -274,20 +284,11 @@ final class SystemHUDService {
     // MARK: - Media Key Interceptor (Suppresses native macOS Volume & Brightness HUD)
 
     private func setupMediaKeyInterceptor() {
-        if #available(macOS 10.15, *) {
-            if !CGPreflightListenEventAccess() {
-                CGRequestListenEventAccess()
-            }
-        }
-        IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
-        if !AXIsProcessTrusted() {
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
-        }
         // Reinstall after every launch: TCC/ad-hoc rebuilds can invalidate an earlier tap.
         mediaKeyTap = nil
         mediaKeyRunLoopSource = nil
         if !installMediaKeyTap() {
+            mediaKeyTapActive = false
             tapRetryTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
                 guard let self else {
                     timer.invalidate()
@@ -329,6 +330,7 @@ final class SystemHUDService {
         CGEvent.tapEnable(tap: tap, enable: true)
         mediaKeyTap = tap
         mediaKeyRunLoopSource = source
+        mediaKeyTapActive = true
         return true
     }
 

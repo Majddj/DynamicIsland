@@ -28,7 +28,7 @@ struct EdgeHUDView: View {
                 ? (payload.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                 : payload.iconName)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color(red: 0.29, green: 0.52, blue: 0.76))
+                .foregroundStyle(level > 0.12 ? Color.black.opacity(0.82) : .white)
                 .padding(.bottom, 12)
         }
         .shadow(color: .black.opacity(0.12), radius: 2, y: 1)

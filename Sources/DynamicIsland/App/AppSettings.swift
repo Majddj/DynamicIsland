@@ -25,6 +25,11 @@ enum HUDPlacement: String, CaseIterable {
     case bottom = "Bottom"
 }
 
+enum VolumeHUDStyle: String, CaseIterable {
+    case dynamicIsland = "Dynamic Island"
+    case separate = "Separate HUD"
+}
+
 @Observable
 final class AppSettings {
     static let shared = AppSettings()
@@ -64,6 +69,13 @@ final class AppSettings {
 
     var enableVolumeHUD: Bool {
         didSet { saveBool(enableVolumeHUD, forKey: "enableVolumeHUD") }
+    }
+
+    var volumeHUDStyle: VolumeHUDStyle {
+        didSet {
+            saveString(volumeHUDStyle.rawValue, forKey: "volumeHUDStyle")
+            NotificationCenter.default.post(name: .volumeHUDStyleDidChange, object: nil)
+        }
     }
 
     var enableBrightnessHUD: Bool {
@@ -131,6 +143,7 @@ final class AppSettings {
         self.pinnedExpandedTab = defaults.string(forKey: "pinnedExpandedTab") ?? "auto"
         self.enableDuoMode = defaults.object(forKey: "enableDuoMode") as? Bool ?? true
         self.enableVolumeHUD = defaults.object(forKey: "enableVolumeHUD") as? Bool ?? true
+        self.volumeHUDStyle = VolumeHUDStyle(rawValue: defaults.string(forKey: "volumeHUDStyle") ?? "") ?? .separate
         self.enableBrightnessHUD = defaults.object(forKey: "enableBrightnessHUD") as? Bool ?? true
         self.hudPlacement = HUDPlacement(rawValue: defaults.string(forKey: "hudPlacement") ?? "") ?? .right
         self.enableBatteryHUD = defaults.object(forKey: "enableBatteryHUD") as? Bool ?? true
@@ -175,6 +188,7 @@ final class AppSettings {
         cloud.set(expandOnHover, forKey: "expandOnHover")
         cloud.set(enableDuoMode, forKey: "enableDuoMode")
         cloud.set(enableVolumeHUD, forKey: "enableVolumeHUD")
+        cloud.set(volumeHUDStyle.rawValue, forKey: "volumeHUDStyle")
         cloud.set(enableBrightnessHUD, forKey: "enableBrightnessHUD")
         cloud.set(hudPlacement.rawValue, forKey: "hudPlacement")
         cloud.set(enableBatteryHUD, forKey: "enableBatteryHUD")
@@ -198,6 +212,7 @@ final class AppSettings {
             if let v = self.cloud.object(forKey: "expandOnHover") as? Bool { self.expandOnHover = v }
             if let v = self.cloud.object(forKey: "enableDuoMode") as? Bool { self.enableDuoMode = v }
             if let v = self.cloud.object(forKey: "enableVolumeHUD") as? Bool { self.enableVolumeHUD = v }
+            if let s = self.cloud.string(forKey: "volumeHUDStyle"), let style = VolumeHUDStyle(rawValue: s) { self.volumeHUDStyle = style }
             if let v = self.cloud.object(forKey: "enableBrightnessHUD") as? Bool { self.enableBrightnessHUD = v }
             if let v = self.cloud.object(forKey: "hudPlacement") as? String, let placement = HUDPlacement(rawValue: v) { self.hudPlacement = placement }
             if let v = self.cloud.object(forKey: "enableBatteryHUD") as? Bool { self.enableBatteryHUD = v }
@@ -226,4 +241,5 @@ final class AppSettings {
 extension Notification.Name {
     static let displayModeDidChange = Notification.Name("DynamicIsland.displayModeDidChange")
     static let screenLockStateDidChange = Notification.Name("DynamicIsland.screenLockStateDidChange")
+    static let volumeHUDStyleDidChange = Notification.Name("DynamicIsland.volumeHUDStyleDidChange")
 }
