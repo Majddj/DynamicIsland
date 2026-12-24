@@ -150,26 +150,6 @@ private struct TrackTintBackdrop: View {
     }
 }
 
-private struct PlaybackModeButtonStyle: ButtonStyle {
-    let isActive: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(8)
-            .background {
-                if isActive {
-                    Capsule()
-                        .fill(Color.white.opacity(0.14))
-                }
-            }
-            .scaleEffect(configuration.isPressed ? 0.88 : 1)
-            .opacity(configuration.isPressed ? 0.72 : (isActive ? 1 : 0.58))
-            .animation(.spring(response: 0.24, dampingFraction: 0.58), value: configuration.isPressed)
-            .animation(.easeOut(duration: 0.18), value: isActive)
-            .contentShape(Capsule())
-    }
-}
-
 /// iPhone-style Lock Screen music player + Full-Screen Artwork Mode on tap.
 struct LockScreenMusicCardView: View {
     let viewModel: IslandViewModel
@@ -225,51 +205,90 @@ struct LockScreenMusicCardView: View {
         .animation(.spring(response: 0.45, dampingFraction: 0.82), value: isArtworkExpanded)
     }
 
-    private var repeatModeHelp: String {
-        switch viewModel.nowPlaying.repeatMode {
-        case .off: "Turn Repeat On"
-        case .all: "Repeat All — click to Repeat One"
-        case .one: "Repeat One — click to Turn Repeat Off"
-        }
-    }
-
     @ViewBuilder
     private func expandedPlayer(info: NowPlayingInfo, accent: Color) -> some View {
-        let playerStack = VStack(spacing: 18) {
-            Group {
-                if let art = info.artwork {
-                    Image(nsImage: art)
-                        .resizable()
-                        .interpolation(.high)
-                        .antialiased(true)
-                        .aspectRatio(contentMode: .fill)
-                } else {
-                    ZStack {
-                        Color.white.opacity(0.12)
-                        Image(systemName: "music.note")
-                            .font(.system(size: 52, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.6))
+        let artworkView = Group {
+            if let art = info.artwork {
+                Image(nsImage: art)
+                    .resizable()
+                    .interpolation(.high)
+                    .antialiased(true)
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Color.white.opacity(0.12)
+                    Image(systemName: "music.note")
+                        .font(.system(size: 52, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+        }
+        .frame(width: 280, height: 280)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
+        .onTapGesture {
+            Haptics.tap()
+            lastExpandedAt = Date()
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+                isArtworkExpanded = false
+            }
+        }
+
+        let artworkWithTimeline = VStack(spacing: 10) {
+            artworkView
+
+            if info.duration > 0 {
+                TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                    VStack(spacing: 5) {
+                        GeometryReader { geometry in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(.white.opacity(0.24))
+                                    .frame(height: isProgressHovered ? 8 : 5.5)
+                                Capsule()
+                                    .fill(.white.opacity(0.95))
+                                    .frame(
+                                        width: max(4, geometry.size.width * CGFloat(info.progress)),
+                                        height: isProgressHovered ? 8 : 5.5
+                                    )
+                            }
+                            .frame(maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .onHover { isProgressHovered = $0 }
+                            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isProgressHovered)
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        guard info.duration > 0, geometry.size.width > 0 else { return }
+                                        let ratio = min(max(value.location.x / geometry.size.width, 0), 1)
+                                        viewModel.nowPlaying.previewSeek(to: Double(ratio) * info.duration)
+                                    }
+                                    .onEnded { value in
+                                        guard info.duration > 0, geometry.size.width > 0 else { return }
+                                        let ratio = min(max(value.location.x / geometry.size.width, 0), 1)
+                                        viewModel.nowPlaying.seek(to: Double(ratio) * info.duration)
+                                    }
+                            )
+                        }
+                        .frame(height: 16)
+
+                        HStack {
+                            Text(formatTime(info.currentElapsed))
+                            Spacer()
+                            Text("-\(formatTime(max(info.duration - info.currentElapsed, 0)))")
+                        }
+                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.72))
                     }
                 }
             }
-            .frame(width: 280, height: 280)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
-            .onTapGesture {
-                Haptics.tap()
-                lastExpandedAt = Date()
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
-                    isArtworkExpanded = false
-                }
-            }
-
-            iOSLockMusicCard(info: info, accent: accent)
         }
-        .frame(width: 380)
+        .frame(width: 280)
 
         if viewModel.lyrics.isEnabled {
             HStack(spacing: 34) {
-                playerStack
+                artworkWithTimeline
                 LiveLyricsCaption(
                     viewModel: viewModel,
                     fontScale: 1.35,
@@ -279,7 +298,7 @@ struct LockScreenMusicCardView: View {
                 .frame(width: 380, height: 174)
             }
         } else {
-            playerStack
+            artworkWithTimeline
         }
     }
 
@@ -327,6 +346,19 @@ struct LockScreenMusicCardView: View {
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
+                        if info.isExplicit {
+                            Text("18+")
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.82))
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .stroke(.white.opacity(0.55), lineWidth: 1)
+                                }
+                                .fixedSize()
+                                .accessibilityLabel("Explicit content, 18 plus")
+                        }
                     }
                     Text(info.hasTrack ? info.artist : "Play music to control here")
                         .font(.system(size: 13.5, weight: .medium))
@@ -391,19 +423,19 @@ struct LockScreenMusicCardView: View {
                 }
             }
 
-            // Secondary modes stay at the edges; transport controls remain centered.
+            // Favorite and source-app actions stay at the edges; transport controls remain centered.
             HStack {
                 Button {
                     Haptics.tap()
-                    viewModel.nowPlaying.advanceShuffleMode()
+                    viewModel.nowPlaying.toggleFavoriteCurrentTrack()
                 } label: {
-                    Image(systemName: "shuffle")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(viewModel.nowPlaying.isShuffleEnabled ? Color.white : Color.white.opacity(0.72))
+                    Image(systemName: viewModel.nowPlaying.isCurrentTrackFavorite ? "heart.fill" : "heart")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(viewModel.nowPlaying.isCurrentTrackFavorite ? Color.pink : Color.white.opacity(0.85))
                         .frame(width: 34, height: 36)
                 }
-                .buttonStyle(PlaybackModeButtonStyle(isActive: viewModel.nowPlaying.isShuffleEnabled))
-                .help(viewModel.nowPlaying.isShuffleEnabled ? "Turn Shuffle Off" : "Turn Shuffle On")
+                .buttonStyle(.plain)
+                .help(viewModel.nowPlaying.isCurrentTrackFavorite ? "Remove from Favorites" : "Add to Favorites")
 
                 Spacer(minLength: 0)
 
@@ -446,24 +478,15 @@ struct LockScreenMusicCardView: View {
 
                 Button {
                     Haptics.tap()
-                    viewModel.nowPlaying.advanceRepeatMode()
+                    viewModel.nowPlaying.openSourceApp()
                 } label: {
-                        ZStack(alignment: .bottomTrailing) {
-                            Image(systemName: "repeat")
-                                .font(.system(size: 16, weight: .semibold))
-                            if viewModel.nowPlaying.repeatMode == .one {
-                                Text("1")
-                                    .font(.system(size: 8, weight: .heavy, design: .rounded))
-                                    .offset(x: 2, y: 3)
-                                    .transition(.scale.combined(with: .opacity))
-                            }
-                        }
-
-                        .foregroundStyle(viewModel.nowPlaying.repeatMode == .off ? Color.white.opacity(0.72) : Color.white)
+                    Image(systemName: "laptopcomputer")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
                         .frame(width: 34, height: 36)
                 }
-                .buttonStyle(PlaybackModeButtonStyle(isActive: viewModel.nowPlaying.repeatMode != .off))
-                .help(repeatModeHelp)
+                .buttonStyle(.plain)
+                .help("Open Source App")
             }
         }
         .padding(.horizontal, 18)

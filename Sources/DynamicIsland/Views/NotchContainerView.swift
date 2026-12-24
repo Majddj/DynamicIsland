@@ -407,7 +407,7 @@ struct LiveLyricsCaption: View {
     let viewModel: IslandViewModel
     var fontScale: CGFloat = 1
     var rowSpacing: CGFloat = 42
-    var transitionDuration: Double = 0.1
+    var transitionDuration: Double = 0.22
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct CaptionRow: Identifiable {
@@ -451,7 +451,9 @@ struct LiveLyricsCaption: View {
             .foregroundStyle(.white.opacity(active ? 1 : 0.38))
             .lineLimit(active ? 2 : 1)
             .minimumScaleFactor(active ? 1 : 0.8)
+            .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .center)
             .frame(height: rowSpacing)
             .blur(radius: active ? 0 : (isFollowing ? 2.8 : 0.65))
     }
@@ -494,7 +496,7 @@ private struct FloatingLyricsPill: View {
                         .foregroundStyle(.white.opacity(0.5))
                 }
             }
-            .animation(.easeOut(duration: 0.1), value: viewModel.lyrics.activeLines(at: elapsed, duration: info.duration)?.current)
+            .animation(.easeInOut(duration: 0.2), value: viewModel.lyrics.activeLines(at: elapsed, duration: info.duration)?.current)
             .padding(.horizontal, 16)
             .padding(.vertical, 7)
             .frame(maxWidth: 420)

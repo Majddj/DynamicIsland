@@ -444,6 +444,10 @@ final class NowPlayingService {
                     payload["duration"] = dict["kMRMediaRemoteNowPlayingInfoDuration"] as? Double ?? 0
                     payload["elapsed"] = dict["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double ?? 0
                     payload["rate"] = dict["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? Double ?? 0
+                    if let isExplicit = dict["kMRMediaRemoteNowPlayingInfoIsExplicit"] as? Bool
+                        ?? dict["isExplicit"] as? Bool {
+                        payload["isExplicit"] = isExplicit
+                    }
                     if let mode = dict["kMRMediaRemoteNowPlayingInfoShuffleMode"] as? Int {
                         payload["shuffleMode"] = mode
                     }
@@ -624,6 +628,7 @@ final class NowPlayingService {
         }
         let trackKey = "\(title)—\(artist)"
         let trackChanged = trackKey != lastNotifiedTrackKey
+        let isExplicit = dict["isExplicit"] as? Bool ?? (trackChanged ? false : info.isExplicit)
         let durationBecameKnown = info.duration <= 0 && duration > 0
         if trackChanged {
             lastNotifiedTrackKey = trackKey
@@ -653,6 +658,7 @@ final class NowPlayingService {
             duration: duration,
             elapsedTime: effectiveElapsed,
             isPlaying: effectivePlaying,
+            isExplicit: isExplicit,
             playbackRate: rate > 0 ? rate : 1.0,
             artwork: currentArtwork,
             accentColor: currentAccent,
