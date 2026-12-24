@@ -1,0 +1,145 @@
+import SwiftUI
+
+struct HUDView: View {
+    let payload: HUDPayload
+    @State private var spin3D = false
+    @State private var ringProgress: CGFloat = 0
+
+    var body: some View {
+        if payload.kind == .bluetooth {
+            bluetoothHUD
+        } else {
+            standardHUD
+        }
+    }
+
+    private var bluetoothHUD: some View {
+        let rawLevel = min(max(payload.value ?? 1.0, 0.01), 1.0)
+        let level = CGFloat(rawLevel)
+        let percent = Int(round(rawLevel * 100))
+        let ringColor: Color = level < 0.2 ? .red : (level < 0.4 ? .yellow : Color(red: 0.38, green: 0.92, blue: 0.56))
+        let is3D = AppSettings.shared.headphoneHUDStyle == .threeD
+
+        return HStack(spacing: 14) {
+            // Left: 3D rotating or 2D AirPods icon
+            Group {
+                if is3D {
+                    Image(systemName: payload.iconName)
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [.white, Color(white: 0.72), .white],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(color: .white.opacity(0.25), radius: 5, y: 1)
+                        .rotation3DEffect(
+                            .degrees(spin3D ? 360 : 0),
+                            axis: (x: 0.08, y: 1, z: 0),
+                            perspective: 0.55
+                        )
+                        .onAppear {
+                            spin3D = false
+                            withAnimation(.easeInOut(duration: 1.6)) {
+                                spin3D = true
+                            }
+                        }
+                } else {
+                    Image(systemName: payload.iconName)
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+            .frame(width: 40, height: 36)
+
+            // Middle: "Connected" + Device Name (iPhone Dynamic Island style)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(payload.subtitle ?? "Connected")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+                Text(payload.title)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            // Right: circular battery ring with numeric percentage inside (iPhone AirPods style)
+            ZStack {
+                Circle()
+                    .stroke(ringColor.opacity(0.22), lineWidth: 3.6)
+                Circle()
+                    .trim(from: 0, to: ringProgress)
+                    .stroke(ringColor, style: StrokeStyle(lineWidth: 3.6, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text("\(percent)")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(ringColor)
+                    .monospacedDigit()
+            }
+            .frame(width: 40, height: 40)
+            .onAppear {
+                ringProgress = 0
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) {
+                    ringProgress = level
+                }
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, NotchGeometry.current().hasPhysicalNotch ? 18 : 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var standardHUD: some View {
+        HStack(spacing: 0) {
+            // Left wing: icon near the left edge of the island
+            HStack(spacing: 6) {
+                Image(systemName: payload.iconName)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(payload.isMuted ? .red : payload.accentColor)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 22)
+
+            // Center space reserved for physical notch/camera
+            Color.clear
+                .frame(width: NotchGeometry.current().notchWidth)
+
+            // Right wing: mini progress bar + percentage further from the notch
+            HStack(spacing: 6) {
+                if let value = payload.value {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(.white.opacity(0.2))
+                            Capsule()
+                                .fill(payload.isMuted ? Color.red.opacity(0.8) : payload.accentColor)
+                                .frame(width: max(3, geo.size.width * CGFloat(min(max(value, 0), 1))))
+                                .animation(.interpolatingSpring(stiffness: 420, damping: 22), value: value)
+                        }
+                    }
+                    .frame(width: 44, height: 5)
+
+                    Text("\(Int(round(value * 100)))%")
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                } else {
+                    Text(payload.subtitle ?? payload.title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 18)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
