@@ -17,17 +17,49 @@
 
 ## Features
 
-- Dynamic Island-style player with artwork, playback controls, and seeking.
-- Live lyrics and captions for supported tracks.
-- Lock-screen music card.
-- Custom volume, brightness, battery, Bluetooth, and Focus HUDs.
-- Calendar, weather, and drag-and-drop shelf widgets.
-- Appearance and behavior settings.
+### Music
+
+- Dynamic Island-style expanded player with artwork, title, artist, elapsed time, and remaining time.
+- Play/pause, previous, next, and direct timeline seeking.
+- Live synchronized lyrics with a karaoke-style active-line highlight.
+- Lock-screen music card with artwork and playback controls.
+- Favorite-track controls for supported players.
+- Switchable pinned top tab: Overview, Player, Calendar, or Shelf.
+
+### System HUDs
+
+- Custom volume and mute controls.
+- Custom brightness controls.
+- Battery, charging, Bluetooth, and Focus indicators.
+- Native macOS HUD suppression when Accessibility permission is granted.
+
+### Widgets and appearance
+
+- Calendar events and upcoming meetings.
+- Local weather and location-aware conditions.
+- Drag-and-drop Shelf for files.
+- Liquid Glass, Custom Aura, iPhone Black, and notch-outline appearance options.
+- Hover expansion, compact media display, Duo Mode, and launch-at-login support.
+
+### Build and packaging
+
+- Native Swift 6 / SwiftUI application for macOS 15+.
+- Custom `.icns` app icon support for local builds and DMG packaging.
+
+## Download
+
+Download the latest macOS disk image from [GitHub Releases](https://github.com/Majddj/DynamicIsland/releases):
+
+1. Open `DynamicIsland.dmg`.
+2. Drag `DynamicIsland.app` into `Applications`.
+3. Open it from Applications.
+4. If macOS blocks the app, open **System Settings → Privacy & Security** and choose **Open Anyway**.
 
 ## Requirements
 
 - macOS 15 or later
-- Xcode Command Line Tools with Swift 6
+- Apple Silicon build (arm64)
+- Xcode Command Line Tools with Swift 6 for source builds
 
 ## Build and run
 
