@@ -13,6 +13,7 @@ let package = Package(
         .executableTarget(
             name: "DynamicIsland",
             path: "Sources/DynamicIsland",
+            resources: [.process("Resources")],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],

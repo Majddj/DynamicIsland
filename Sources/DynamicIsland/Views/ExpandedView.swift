@@ -104,7 +104,17 @@ struct ExpandedView: View {
                 case .dashboard:
                     dashboardContent
                 case .player:
-                    fullPlayerContent
+                    if viewModel.lyrics.isEnabled && viewModel.nowPlaying.info.hasTrack {
+                        HStack(spacing: 16) {
+                            fullPlayerContent
+                                .frame(width: 304)
+                            Divider().frame(height: 76)
+                            LiveLyricsCaption(viewModel: viewModel)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    } else {
+                        fullPlayerContent
+                    }
                 case .calendar:
                     calendarListContent
                 case .shelf:
@@ -309,10 +319,15 @@ struct ExpandedView: View {
                             .onTapGesture { viewModel.nowPlaying.openSourceApp() }
 
                         VStack(alignment: .leading, spacing: 2.5) {
-                            Text(info.hasTrack ? info.title : "Not Playing")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(info.hasTrack ? info.title : "Not Playing")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                if viewModel.lyrics.hasLyrics {
+                                    LyricsIndicatorView(isActive: viewModel.lyrics.isEnabled)
+                                }
+                            }
                             Text(info.hasTrack ? info.artist : "System Now Playing")
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.62))
@@ -332,9 +347,6 @@ struct ExpandedView: View {
                     .transition(trackSlideTransition)
                 }
                 .animation(.spring(response: 0.36, dampingFraction: 0.80), value: trackID)
-                .onChange(of: trackID) { _, _ in
-                    viewModel.lyrics.sync(title: info.title, artist: info.artist, duration: info.duration)
-                }
 
                 // Interactive progress bar with elapsed & remaining time
                 HStack(spacing: 8) {
@@ -467,9 +479,11 @@ struct ExpandedView: View {
                             viewModel.hudService.refreshAudioOutputDevices()
                             showAudioPicker.toggle()
                         } label: {
-                            Image(systemName: "airplayaudio")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(showAudioPicker ? .cyan : .white.opacity(0.65))
+                            Image(systemName: viewModel.hudService.defaultOutputIcon)
+                                .font(.system(size: 16, weight: .medium))
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(showAudioPicker ? .cyan : .white.opacity(0.9))
+                                .frame(width: 20, height: 20)
                         }
                         .buttonStyle(.plain)
                         .popover(isPresented: $showAudioPicker, arrowEdge: .bottom) {

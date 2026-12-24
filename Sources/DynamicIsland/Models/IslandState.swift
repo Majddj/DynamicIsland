@@ -70,9 +70,9 @@ struct NowPlayingInfo: Equatable {
     }
 
     var currentElapsed: TimeInterval {
-        guard isPlaying, duration > 0 else { return min(elapsedTime, duration) }
-        let delta = Date().timeIntervalSince(lastUpdated) * playbackRate
-        return min(max(elapsedTime + delta, 0), duration)
+        let delta = isPlaying ? max(0, Date().timeIntervalSince(lastUpdated)) * playbackRate : 0
+        let elapsed = max(elapsedTime + delta, 0)
+        return duration > 0 ? min(elapsed, duration) : elapsed
     }
 
     var progress: Double {

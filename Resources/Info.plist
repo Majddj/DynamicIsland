@@ -17,9 +17,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.0.1</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>
@@ -40,5 +40,7 @@
     <string>Dynamic Island analyzes system audio levels to animate the music waveform in real time to the beat.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Dynamic Island uses Automation to favorite tracks in Apple Music.</string>
+    <key>NSInputMonitoringUsageDescription</key>
+    <string>Dynamic Island intercepts hardware volume and mute keys to provide a custom volume indicator.</string>
 </dict>
 </plist>

@@ -551,6 +551,9 @@ final class NowPlayingService {
                     try? await Task.sleep(for: .seconds(1.5))
                     guard let self, !Task.isCancelled else { return }
                     self.info = NowPlayingInfo()
+                    self.lastNonEmptyTitle = ""
+                    self.lastNotifiedTrackKey = ""
+                    self.onTrackChanged?("", "", 0)
                     self.emptyTrackClearTask = nil
                 }
             }
@@ -585,9 +588,10 @@ final class NowPlayingService {
             isScrubbing = false
         }
         let trackKey = "\(title)—\(artist)"
-        if !title.isEmpty && trackKey != lastNotifiedTrackKey {
+        let trackChanged = trackKey != lastNotifiedTrackKey
+        let durationBecameKnown = info.duration <= 0 && duration > 0
+        if trackChanged {
             lastNotifiedTrackKey = trackKey
-            onTrackChanged?(title, artist, duration)
             syncLikedStateFromPlayer(title: title, artist: artist)
         }
         // Reset artwork when switching tracks so a missing cover never shows the previous track's artwork
@@ -598,7 +602,7 @@ final class NowPlayingService {
             ? min(max(elapsed + max(0, Date().timeIntervalSince(updatedAt)) * (rate > 0 ? rate : 1.0), 0), duration > 0 ? duration : .greatestFiniteMagnitude)
             : elapsed
         let drift = abs(bridgeElapsed - info.currentElapsed)
-        let holdLocalElapsed = !titleChanged && (
+        let holdLocalElapsed = !trackChanged && !durationBecameKnown && (
             isScrubbing ||
             Date().timeIntervalSince(lastSeekAt) < 0.85 ||
             (effectivePlaying && info.isPlaying && drift < 0.6)
@@ -621,6 +625,9 @@ final class NowPlayingService {
         )
         if updated != info {
             info = updated
+        }
+        if trackChanged || durationBecameKnown {
+            onTrackChanged?(title, artist, duration)
         }
 
         if let b64 = dict["artwork"] as? String {

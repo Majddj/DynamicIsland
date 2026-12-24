@@ -13,6 +13,9 @@ final class SystemHUDService {
     var outputDevices: [AudioOutputDevice] = []
     var currentVolume: Float = 0.5
     var isMuted: Bool = false
+    var defaultOutputIcon: String {
+        outputDevices.first(where: \.isDefault)?.iconName ?? "laptopcomputer"
+    }
     var batteryLevel: Int = 100
     var isCharging: Bool = false
     var isFocusActive: Bool = false
@@ -28,7 +31,6 @@ final class SystemHUDService {
     private var dsGetBrightness: DSGetBrightnessFunc?
     private var dsSetBrightness: DSSetBrightnessFunc?
     private var lastBrightness: Float = -1
-    private var brightnessTimer: Timer?
 
     private var mediaKeyTap: CFMachPort?
     private var mediaKeyRunLoopSource: CFRunLoopSource?
@@ -51,7 +53,6 @@ final class SystemHUDService {
     }
 
     deinit {
-        brightnessTimer?.invalidate()
         tapRetryTimer?.invalidate()
         if let src = mediaKeyRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), src, .commonModes)
@@ -115,7 +116,7 @@ final class SystemHUDService {
         }
         let vBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             DispatchQueue.main.async {
-                self?.readCurrentVolume(notify: true)
+                self?.readCurrentVolume(notify: false)
             }
         }
         volumeListenerBlock = vBlock
@@ -128,7 +129,7 @@ final class SystemHUDService {
         )
         let mBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             DispatchQueue.main.async {
-                self?.readCurrentVolume(notify: true)
+                self?.readCurrentVolume(notify: false)
             }
         }
         muteListenerBlock = mBlock
@@ -172,11 +173,10 @@ final class SystemHUDService {
         AudioObjectGetPropertyData(defaultDeviceID, &muteAddr, 0, nil, &muteSize, &muteVal)
 
         let muted = muteVal != 0 || vol <= 0.001
-        let changed = abs(vol - currentVolume) > 0.005 || muted != isMuted
         currentVolume = vol
         isMuted = muted
 
-        if notify && changed && AppSettings.shared.enableVolumeHUD {
+        if notify && AppSettings.shared.enableVolumeHUD {
             let icon: String
             if muted {
                 icon = "speaker.slash.fill"
@@ -274,12 +274,21 @@ final class SystemHUDService {
     // MARK: - Media Key Interceptor (Suppresses native macOS Volume & Brightness HUD)
 
     private func setupMediaKeyInterceptor() {
+        if #available(macOS 10.15, *) {
+            if !CGPreflightListenEventAccess() {
+                CGRequestListenEventAccess()
+            }
+        }
+        IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
         if !AXIsProcessTrusted() {
             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(opts)
         }
+        // Reinstall after every launch: TCC/ad-hoc rebuilds can invalidate an earlier tap.
+        mediaKeyTap = nil
+        mediaKeyRunLoopSource = nil
         if !installMediaKeyTap() {
-            tapRetryTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] timer in
+            tapRetryTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
                 guard let self else {
                     timer.invalidate()
                     return
@@ -298,29 +307,22 @@ final class SystemHUDService {
         let systemDefinedMask: CGEventMask = 1 << 14 // NX_SYSDEFINED
         let refcon = Unmanaged.passUnretained(self).toOpaque()
 
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: systemDefinedMask,
-            callback: { _, type, event, userInfo in
-                guard let userInfo else { return Unmanaged.passUnretained(event) }
-                let service = Unmanaged<SystemHUDService>.fromOpaque(userInfo).takeUnretainedValue()
-                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                    if let tap = service.mediaKeyTap {
-                        CGEvent.tapEnable(tap: tap, enable: true)
-                    }
-                    return Unmanaged.passUnretained(event)
-                }
-                if service.handleSystemDefinedEvent(event) {
-                    return nil // Swallow event so native macOS HUD does not appear
+        let callback: CGEventTapCallBack = { _, type, event, userInfo in
+            guard let userInfo else { return Unmanaged.passUnretained(event) }
+            let service = Unmanaged<SystemHUDService>.fromOpaque(userInfo).takeUnretainedValue()
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if let tap = service.mediaKeyTap {
+                    CGEvent.tapEnable(tap: tap, enable: true)
                 }
                 return Unmanaged.passUnretained(event)
-            },
-            userInfo: refcon
-        ) else {
-            return false
+            }
+            return service.handleSystemDefinedEvent(event) ? nil : Unmanaged.passUnretained(event)
         }
+        func makeTap(at location: CGEventTapLocation) -> CFMachPort? {
+            CGEvent.tapCreate(tap: location, place: .headInsertEventTap, options: .defaultTap,
+                              eventsOfInterest: systemDefinedMask, callback: callback, userInfo: refcon)
+        }
+        guard let tap = makeTap(at: .cghidEventTap) ?? makeTap(at: .cgSessionEventTap) else { return false }
 
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -351,15 +353,15 @@ final class SystemHUDService {
         switch keyCode {
         case 0: // NX_KEYTYPE_SOUND_UP
             guard AppSettings.shared.enableVolumeHUD else { return false }
-            if isKeyDown { adjustVolume(delta: step) }
+            if isKeyDown { DispatchQueue.main.async { self.adjustVolume(delta: step) } }
             return true
         case 1: // NX_KEYTYPE_SOUND_DOWN
             guard AppSettings.shared.enableVolumeHUD else { return false }
-            if isKeyDown { adjustVolume(delta: -step) }
+            if isKeyDown { DispatchQueue.main.async { self.adjustVolume(delta: -step) } }
             return true
         case 7: // NX_KEYTYPE_MUTE
             guard AppSettings.shared.enableVolumeHUD else { return false }
-            if isKeyDown { toggleMute() }
+            if isKeyDown && (keyFlags & 1) == 0 { DispatchQueue.main.async { self.toggleMute() } }
             return true
         case 2: // NX_KEYTYPE_BRIGHTNESS_UP
             guard AppSettings.shared.enableBrightnessHUD, dsSetBrightness != nil else { return false }
@@ -403,9 +405,7 @@ final class SystemHUDService {
                 }
             }
         }
-        DispatchQueue.main.async {
-            self.readCurrentVolume(notify: true)
-        }
+        readCurrentVolume(notify: true)
     }
 
     private func toggleMute() {
@@ -419,9 +419,7 @@ final class SystemHUDService {
         if AudioObjectHasProperty(defaultDeviceID, &muteAddr) {
             AudioObjectSetPropertyData(defaultDeviceID, &muteAddr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &muteVal)
         }
-        DispatchQueue.main.async {
-            self.readCurrentVolume(notify: true)
-        }
+        readCurrentVolume(notify: true)
     }
 
     private func adjustBrightness(delta: Float) {
@@ -444,7 +442,7 @@ final class SystemHUDService {
         }
     }
 
-    // MARK: - DisplayServices (Brightness with ambient auto-brightness filter)
+    // MARK: - DisplayServices (Hardware brightness keys)
 
     private func setupBrightnessObserver() {
         let path = "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices"
@@ -460,33 +458,6 @@ final class SystemHUDService {
         var initial: Float = 0
         if let fn = dsGetBrightness, fn(CGMainDisplayID(), &initial) == 0 {
             lastBrightness = initial
-        }
-
-        brightnessTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-            self?.checkBrightness()
-        }
-    }
-
-    private func checkBrightness() {
-        guard let fn = dsGetBrightness, AppSettings.shared.enableBrightnessHUD else { return }
-        var current: Float = 0
-        guard fn(CGMainDisplayID(), &current) == 0 else { return }
-        if lastBrightness < 0 {
-            lastBrightness = current
-            return
-        }
-        let delta = abs(current - lastBrightness)
-        // Filter out tiny ambient light sensor micro-adjustments (< 1.5%)
-        if delta >= 0.015 {
-            lastBrightness = current
-            let icon = current < 0.45 ? "sun.min.fill" : "sun.max.fill"
-            onHUD?(HUDPayload(
-                kind: .brightness,
-                title: "Brightness",
-                value: Double(current),
-                iconName: icon,
-                accentColor: .yellow
-            ))
         }
     }
 

@@ -42,6 +42,7 @@ final class IslandViewModel {
     var isDropTargeted: Bool = false
     var isScreenLocked: Bool = false
     var lockAuthState: LockAuthState = .locked
+    var onEdgeHUD: ((HUDPayload) -> Void)?
 
     private var hudDismissTask: Task<Void, Never>?
     private var hoverExpandTask: Task<Void, Never>?
@@ -137,6 +138,19 @@ final class IslandViewModel {
     }
 
     func presentHUD(_ payload: HUDPayload) {
+        onEdgeHUD?(payload)
+
+        if payload.kind == .volume || payload.kind == .brightness {
+            return
+        }
+
+        switch settings.hudPlacement {
+        case .left, .right:
+            return
+        case .bottom, .notch:
+            break
+        }
+
         // Don't interrupt an open expanded panel unless it's a volume/brightness change
         if case .expanded = state { return }
 
@@ -154,6 +168,10 @@ final class IslandViewModel {
                 }
             }
         }
+    }
+
+    var playerPanelWidth: CGFloat {
+        lyrics.isEnabled && nowPlaying.info.hasTrack ? 620 : 360
     }
 
     func setHovering(_ hovering: Bool) {

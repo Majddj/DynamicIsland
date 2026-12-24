@@ -145,6 +145,7 @@ private struct LockScreenFloatingLyricsView: View {
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.30))
                             .lineLimit(1)
+                            .blur(radius: 0.65)
                     }
                     KaraokeLyricText(
                         text: lines.current,
@@ -154,7 +155,7 @@ private struct LockScreenFloatingLyricsView: View {
                     )
                     .multilineTextAlignment(.center)
                     .shadow(color: .black.opacity(0.55), radius: 10, y: 2)
-                    .id(lines.current)
+                    .id(lines.index)
                     .transition(.asymmetric(
                         insertion: .opacity.combined(with: .offset(y: 6)),
                         removal: .opacity.combined(with: .offset(y: -6))
@@ -164,6 +165,7 @@ private struct LockScreenFloatingLyricsView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.42))
                             .lineLimit(1)
+                            .blur(radius: 0.65)
                     }
                 } else {
                     Text(viewModel.lyrics.statusMessage ?? "No captions available")
@@ -186,7 +188,7 @@ private struct LockScreenFloatingLyricsView: View {
                 )
                 .blur(radius: 18)
             )
-            .animation(.easeOut(duration: 0.25), value: viewModel.lyrics.sideLines(at: elapsed, duration: info.duration)?.current)
+            .animation(.easeOut(duration: 0.25), value: viewModel.lyrics.sideLines(at: elapsed, duration: info.duration)?.index)
         }
     }
 }
@@ -263,60 +265,68 @@ struct LockScreenMusicCardView: View {
                 Spacer()
 
                 if info.hasTrack {
-                    if viewModel.lyrics.isEnabled {
-                        LockScreenFloatingLyricsView(viewModel: viewModel)
-                            .padding(.bottom, 16)
-                            .allowsHitTesting(false)
-                            .transition(.opacity)
-                    }
-
                     if isArtworkExpanded {
-                    // Centered album artwork (sized so it stays above macOS Lock Screen avatar & username)
-                    Group {
-                        if let art = info.artwork {
-                            Image(nsImage: art)
-                                .resizable()
-                                .interpolation(.high)
-                                .antialiased(true)
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 200, height: 200)
+                        HStack(alignment: .center, spacing: 56) {
+                            VStack(spacing: 18) {
+                                Group {
+                                    if let art = info.artwork {
+                                        Image(nsImage: art)
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .antialiased(true)
+                                            .aspectRatio(contentMode: .fill)
+                                    } else {
+                                        ZStack {
+                                            Color.white.opacity(0.12)
+                                            Image(systemName: "music.note")
+                                                .font(.system(size: 52, weight: .semibold))
+                                                .foregroundStyle(.white.opacity(0.6))
+                                        }
+                                    }
+                                }
+                                .frame(width: 220, height: 220)
                                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                                         .strokeBorder(.white.opacity(0.22), lineWidth: 0.8)
                                 )
                                 .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
-                        } else {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .fill(.white.opacity(0.12))
-                                Image(systemName: "music.note")
-                                    .font(.system(size: 52, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.6))
-                            }
-                            .frame(width: 200, height: 200)
-                        }
-                    }
-                    .scaleEffect(info.isPlaying ? 1.0 : 0.88)
-                    .animation(.spring(response: 0.4, dampingFraction: 0.75), value: info.isPlaying)
-                    .onTapGesture {
-                        guard Date().timeIntervalSince(lastExpandedAt) > 0.35 else { return }
-                        Haptics.tap()
-                        withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
-                            isArtworkExpanded = false
-                        }
-                    }
-                    .transition(.scale(scale: 0.55).combined(with: .opacity))
-                    .padding(.bottom, 18)
-                }
+                                .onTapGesture {
+                                    Haptics.tap()
+                                    withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+                                        isArtworkExpanded = false
+                                    }
+                                }
 
-                // iPhone Lock Screen Glass Music Card (positioned well above macOS Lock Screen avatar & username)
-                    iOSLockMusicCard(info: info, accent: accent)
-                        .padding(.bottom, isArtworkExpanded ? 240 : 260)
+                                iOSLockMusicCard(info: info, accent: accent)
+                            }
+                            .frame(width: 344)
+
+                            if viewModel.lyrics.isEnabled {
+                                LockScreenFloatingLyricsView(viewModel: viewModel)
+                                    .frame(width: 480)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .frame(maxWidth: 960, maxHeight: .infinity)
+                        .padding(.bottom, 150)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    } else {
+                        if viewModel.lyrics.isEnabled {
+                            LockScreenFloatingLyricsView(viewModel: viewModel)
+                                .padding(.bottom, 16)
+                                .allowsHitTesting(false)
+                                .transition(.opacity)
+                        }
+
+                        iOSLockMusicCard(info: info, accent: accent)
+                            .padding(.bottom, 260)
+                    }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.spring(response: 0.45, dampingFraction: 0.82), value: isArtworkExpanded)
     }
 
     @ViewBuilder
@@ -362,10 +372,27 @@ struct LockScreenMusicCardView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(info.hasTrack ? info.title : "Not Playing")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(info.hasTrack ? info.title : "Not Playing")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        if viewModel.lyrics.hasLyrics {
+                            LyricsIndicatorView(isActive: viewModel.lyrics.isEnabled)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    Haptics.tap()
+                                    if !viewModel.lyrics.isEnabled {
+                                        viewModel.lyrics.toggle(title: info.title, artist: info.artist, duration: info.duration)
+                                    }
+                                    lastExpandedAt = Date()
+                                    withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+                                        isArtworkExpanded = true
+                                    }
+                                }
+                                .help("Show captions beside the player")
+                        }
+                    }
                     Text(info.hasTrack ? info.artist : "Play music to control here")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.72))

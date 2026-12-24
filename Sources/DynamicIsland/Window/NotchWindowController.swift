@@ -127,11 +127,14 @@ final class NonActivatingNotchPanel: NSPanel {
 final class NotchWindowController {
     private var panel: NonActivatingNotchPanel?
     private var lockMusicPanel: NonActivatingNotchPanel?
+    private var edgeHUDPanel: NonActivatingNotchPanel?
+    private var edgeHUDDismissTask: Task<Void, Never>?
     private let viewModel: IslandViewModel
     private let overlaySpaceBridge = SkyLightLockScreenBridge(level: 100)
     private let lockScreenBridge = SkyLightLockScreenBridge(level: 400)
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
+    private var frameSyncTimer: Timer?
     private var outsideClickMonitor: Any?
     private var keyMonitor: Any?
 
@@ -167,9 +170,14 @@ final class NotchWindowController {
             name: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil
         )
+        frameSyncTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            self?.syncPanelFrameForCurrentState()
+        }
     }
 
     deinit {
+        edgeHUDDismissTask?.cancel()
+        frameSyncTimer?.invalidate()
         if let m = globalMouseMonitor { NSEvent.removeMonitor(m) }
         if let m = localMouseMonitor { NSEvent.removeMonitor(m) }
         if let m = outsideClickMonitor { NSEvent.removeMonitor(m) }
@@ -218,7 +226,7 @@ final class NotchWindowController {
         case .expanded(let tab):
             switch tab {
             case .dashboard: size = CGSize(width: 444, height: 172)
-            case .player: size = CGSize(width: 360, height: 188)
+            case .player: size = CGSize(width: viewModel.playerPanelWidth, height: 188)
             case .calendar: size = CGSize(width: 428, height: 204)
             case .shelf: size = CGSize(width: 428, height: 198)
             }
@@ -299,6 +307,71 @@ final class NotchWindowController {
             overlaySpaceBridge.attach(windowNumber: panel.windowNumber)
         }
         self.panel = panel
+    }
+
+    func showEdgeHUD(_ payload: HUDPayload) {
+        guard payload.kind == .volume || payload.kind == .brightness else { return }
+
+        let geom = viewModel.geometry
+        let size: NSSize
+        let rect: NSRect
+        size = NSSize(width: 36, height: 140)
+        switch viewModel.settings.hudPlacement {
+        case .left:
+            rect = NSRect(x: geom.screenFrame.minX + 18, y: geom.screenFrame.midY - size.height / 2, width: size.width, height: size.height)
+        case .right, .bottom, .notch:
+            rect = NSRect(x: geom.screenFrame.maxX - size.width - 18, y: geom.screenFrame.midY - size.height / 2, width: size.width, height: size.height)
+        }
+
+        if edgeHUDPanel == nil {
+            let panel = NonActivatingNotchPanel(contentRect: rect)
+            let host = NSHostingView(rootView: EdgeHUDView(payload: payload))
+            host.frame = NSRect(origin: .zero, size: rect.size)
+            host.autoresizingMask = [.width, .height]
+            panel.contentView = host
+            edgeHUDPanel = panel
+        } else {
+            edgeHUDPanel?.setFrame(rect, display: true)
+            let host = edgeHUDPanel?.contentView as? NSHostingView<EdgeHUDView>
+            host?.rootView = EdgeHUDView(payload: payload)
+        }
+
+        edgeHUDPanel?.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 6)
+        let wasVisible = edgeHUDPanel?.isVisible == true && (edgeHUDPanel?.alphaValue ?? 0) > 0.01
+        if !wasVisible {
+            edgeHUDPanel?.alphaValue = 0
+        }
+        edgeHUDPanel?.orderFrontRegardless()
+        if !wasVisible {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                edgeHUDPanel?.animator().alphaValue = 1
+            }
+        } else {
+            edgeHUDPanel?.alphaValue = 1
+        }
+
+        edgeHUDDismissTask?.cancel()
+        edgeHUDDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, let panel = self?.edgeHUDPanel else { return }
+            await NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.18
+                panel.animator().alphaValue = 0
+            }
+            guard !Task.isCancelled else { return }
+            panel.orderOut(nil)
+        }
+    }
+
+    private func syncPanelFrameForCurrentState() {
+        guard let panel else { return }
+        let geom = NotchGeometry.current(for: targetScreen())
+        viewModel.geometry = geom
+        let rect = panelFrame(for: geom)
+        if panel.frame != rect {
+            panel.animator().setFrame(rect, display: true)
+        }
     }
 
     private func panelFrame(for geom: NotchGeometry) -> NSRect {

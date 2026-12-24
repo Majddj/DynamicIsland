@@ -18,6 +18,13 @@ enum IslandTheme: String, CaseIterable {
     case iphoneBlack = "iPhone Black"
 }
 
+enum HUDPlacement: String, CaseIterable {
+    case notch = "Under Notch"
+    case left = "Left Side"
+    case right = "Right Side"
+    case bottom = "Bottom"
+}
+
 @Observable
 final class AppSettings {
     static let shared = AppSettings()
@@ -61,6 +68,10 @@ final class AppSettings {
 
     var enableBrightnessHUD: Bool {
         didSet { saveBool(enableBrightnessHUD, forKey: "enableBrightnessHUD") }
+    }
+
+    var hudPlacement: HUDPlacement {
+        didSet { saveString(hudPlacement.rawValue, forKey: "hudPlacement") }
     }
 
     var enableBatteryHUD: Bool {
@@ -121,6 +132,7 @@ final class AppSettings {
         self.enableDuoMode = defaults.object(forKey: "enableDuoMode") as? Bool ?? true
         self.enableVolumeHUD = defaults.object(forKey: "enableVolumeHUD") as? Bool ?? true
         self.enableBrightnessHUD = defaults.object(forKey: "enableBrightnessHUD") as? Bool ?? true
+        self.hudPlacement = HUDPlacement(rawValue: defaults.string(forKey: "hudPlacement") ?? "") ?? .right
         self.enableBatteryHUD = defaults.object(forKey: "enableBatteryHUD") as? Bool ?? true
         self.enableBluetoothHUD = defaults.object(forKey: "enableBluetoothHUD") as? Bool ?? true
         self.headphoneHUDStyle = HeadphoneHUDStyle(rawValue: defaults.string(forKey: "headphoneHUDStyle") ?? "") ?? .threeD
@@ -164,6 +176,7 @@ final class AppSettings {
         cloud.set(enableDuoMode, forKey: "enableDuoMode")
         cloud.set(enableVolumeHUD, forKey: "enableVolumeHUD")
         cloud.set(enableBrightnessHUD, forKey: "enableBrightnessHUD")
+        cloud.set(hudPlacement.rawValue, forKey: "hudPlacement")
         cloud.set(enableBatteryHUD, forKey: "enableBatteryHUD")
         cloud.set(enableBluetoothHUD, forKey: "enableBluetoothHUD")
         cloud.set(headphoneHUDStyle.rawValue, forKey: "headphoneHUDStyle")
@@ -186,6 +199,7 @@ final class AppSettings {
             if let v = self.cloud.object(forKey: "enableDuoMode") as? Bool { self.enableDuoMode = v }
             if let v = self.cloud.object(forKey: "enableVolumeHUD") as? Bool { self.enableVolumeHUD = v }
             if let v = self.cloud.object(forKey: "enableBrightnessHUD") as? Bool { self.enableBrightnessHUD = v }
+            if let v = self.cloud.object(forKey: "hudPlacement") as? String, let placement = HUDPlacement(rawValue: v) { self.hudPlacement = placement }
             if let v = self.cloud.object(forKey: "enableBatteryHUD") as? Bool { self.enableBatteryHUD = v }
             if let v = self.cloud.object(forKey: "enableBluetoothHUD") as? Bool { self.enableBluetoothHUD = v }
             if let s = self.cloud.string(forKey: "headphoneHUDStyle"), let style = HeadphoneHUDStyle(rawValue: s) { self.headphoneHUDStyle = style }

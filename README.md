@@ -21,7 +21,7 @@
 
 - Dynamic Island-style expanded player with artwork, title, artist, elapsed time, and remaining time.
 - Play/pause, previous, next, and direct timeline seeking.
-- Live synchronized lyrics with a karaoke-style active-line highlight.
+- Live synchronized lyrics with smoothly scrolling captions in the expanded player: the active line stays centered and neighboring lines are softly blurred. Floating captions keep the karaoke-style highlight.
 - Lock-screen music card with artwork and playback controls.
 - Favorite-track controls for supported players.
 - Switchable pinned top tab: Overview, Player, Calendar, or Shelf.
@@ -29,9 +29,9 @@
 ### System HUDs
 
 - Custom volume and mute controls.
-- Custom brightness controls.
+- Custom brightness HUD for hardware brightness keys, not ambient brightness changes.
 - Battery, charging, Bluetooth, and Focus indicators.
-- Native macOS HUD suppression when Accessibility permission is granted.
+- Native volume HUD suppression for hardware events received by the active event tap. If macOS does not deliver those events, its HUD remains available without a second app overlay.
 
 ### Widgets and appearance
 
@@ -98,7 +98,7 @@ You can grant or revoke permissions in **System Settings → Privacy & Security*
 
 ## Lyrics and network
 
-When Captions are enabled, track title and artist are sent over HTTPS to [LRCLIB](https://lrclib.net) to look up lyrics. Weather uses Apple's location/weather services when enabled. No app account is required.
+When Captions are enabled, track title and artist are sent over HTTPS to [LRCLIB](https://lrclib.net) to look up lyrics. Successful results are cached in memory so the lyrics badge can reappear when you return to a track, even with Captions off. No new lyrics requests start while Captions are off. Weather uses Apple's location/weather services when enabled. No app account is required.
 
 ## Project layout
 

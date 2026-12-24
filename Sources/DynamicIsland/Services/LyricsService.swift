@@ -20,18 +20,33 @@ final class LyricsService {
     var plainLines: [String] = []
     var statusMessage: String?
 
+    var hasLyrics: Bool {
+        !syncedLines.isEmpty || !plainLines.isEmpty
+    }
+
     private var lastTrackKey: String = ""
+    private var requestedDuration: TimeInterval = 0
     private var fetchTask: Task<Void, Never>?
+    private var cache: [String: (synced: [LyricLine], plain: [String])] = [:]
+    private var cacheOrder: [String] = []
+    private let session: URLSession
+
+    init(session: URLSession = .shared) {
+        self.session = session
+    }
 
     func toggle(title: String, artist: String, duration: TimeInterval) {
         isEnabled.toggle()
         if isEnabled {
             sync(title: title, artist: artist, duration: duration)
+        } else {
+            fetchTask?.cancel()
+            fetchTask = nil
+            isLoading = false
         }
     }
 
     func sync(title: String, artist: String, duration: TimeInterval) {
-        guard isEnabled else { return }
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty else {
@@ -40,43 +55,52 @@ final class LyricsService {
         }
 
         let key = "\(cleanTitle)—\(cleanArtist)"
-        guard key != lastTrackKey else { return }
+        let sameTrack = key == lastTrackKey
+        if sameTrack && (hasLyrics || (isLoading && !(requestedDuration <= 0 && duration > 0))) { return }
+
         lastTrackKey = key
-
+        requestedDuration = duration
         fetchTask?.cancel()
-        syncedLines = []
-        plainLines = []
+        fetchTask = nil
+        let cached = cache[key]
+        syncedLines = cached?.synced ?? []
+        plainLines = cached?.plain ?? []
         statusMessage = nil
-        isLoading = true
+        isLoading = isEnabled && cached == nil
+        guard isLoading else { return }
 
-        fetchTask = Task { [weak self] in
-            guard let self else { return }
-            let result = await Self.fetchLyrics(title: cleanTitle, artist: cleanArtist, duration: duration)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
+        fetchTask = Task { @MainActor [weak self, session] in
+            do {
+                let result = try await Self.fetchLyrics(title: cleanTitle, artist: cleanArtist, duration: duration, session: session)
+                guard let self, !Task.isCancelled else { return }
                 self.isLoading = false
-                if let synced = result?.syncedLyrics, !synced.isEmpty {
-                    self.syncedLines = Self.parseLRC(synced)
-                    self.plainLines = []
-                    self.statusMessage = self.syncedLines.isEmpty ? "No lyrics found" : nil
-                } else if let plain = result?.plainLyrics, !plain.isEmpty {
-                    self.syncedLines = []
-                    self.plainLines = plain
-                        .components(separatedBy: .newlines)
-                        .map { $0.trimmingCharacters(in: .whitespaces) }
-                        .filter { !$0.isEmpty }
-                    self.statusMessage = self.plainLines.isEmpty ? "No lyrics found" : nil
+                self.fetchTask = nil
+                self.syncedLines = result?.syncedLyrics.map(Self.parseLRC) ?? []
+                self.plainLines = result?.plainLyrics?
+                    .components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty } ?? []
+                if self.hasLyrics {
+                    if self.cacheOrder.count >= 32 {
+                        self.cache.removeValue(forKey: self.cacheOrder.removeFirst())
+                    }
+                    self.cache[key] = (self.syncedLines, self.plainLines)
+                    self.cacheOrder.append(key)
                 } else {
-                    self.syncedLines = []
-                    self.plainLines = []
                     self.statusMessage = "No lyrics found"
                 }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.isLoading = false
+                self.fetchTask = nil
+                self.statusMessage = "Could not load lyrics"
             }
         }
     }
 
     func clear() {
         fetchTask?.cancel()
+        fetchTask = nil
         lastTrackKey = ""
         syncedLines = []
         plainLines = []
@@ -129,20 +153,15 @@ final class LyricsService {
         return nil
     }
 
-    func sideLines(at elapsed: TimeInterval, duration: TimeInterval = 0) -> (prev: String?, current: String, next1: String?, next2: String?, progress: Double)? {
+    func sideLines(at elapsed: TimeInterval, duration: TimeInterval = 0) -> (prev: String?, current: String, next1: String?, next2: String?, progress: Double, index: Int)? {
         let allTexts: [String]
         let idx: Int
         let progress: Double
 
         if !syncedLines.isEmpty {
             allTexts = syncedLines.map(\.text)
-            var found = 0
-            for (i, line) in syncedLines.enumerated() {
-                if line.time <= elapsed + 0.15 {
-                    found = i
-                } else {
-                    break
-                }
+            guard let found = syncedLines.lastIndex(where: { $0.time <= elapsed + 0.15 }) else {
+                return (nil, "♪", allTexts.first, allTexts.dropFirst().first, 0, -1)
             }
             idx = found
             let start = syncedLines[idx].time
@@ -175,11 +194,12 @@ final class LyricsService {
         let current = allTexts[idx]
         let next1 = (idx + 1 < allTexts.count) ? allTexts[idx + 1] : nil
         let next2 = (idx + 2 < allTexts.count) ? allTexts[idx + 2] : nil
-        return (prev, current, next1, next2, progress)
+        return (prev, current, next1, next2, progress, idx)
     }
 
-    private static func fetchLyrics(title: String, artist: String, duration: TimeInterval) async -> LRCLibResponse? {
+    private static func fetchLyrics(title: String, artist: String, duration: TimeInterval, session: URLSession) async throws -> LRCLibResponse? {
         var exactFallback: LRCLibResponse?
+        var exactError: (any Error)?
 
         // 1. Exact match lookup
         if var comps = URLComponents(string: "https://lrclib.net/api/get") {
@@ -191,14 +211,21 @@ final class LyricsService {
                 items.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded()))))
             }
             comps.queryItems = items
-            if let url = comps.url,
-               let (data, resp) = try? await URLSession.shared.data(from: url),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
-               let decoded = try? JSONDecoder().decode(LRCLibResponse.self, from: data) {
-                if !(decoded.syncedLyrics ?? "").isEmpty {
-                    return decoded
+            if let url = comps.url {
+                do {
+                    if let data = try await requestLyrics(at: url, session: session) {
+                        let decoded = try JSONDecoder().decode(LRCLibResponse.self, from: data)
+                        if let synced = decoded.syncedLyrics, !parseLRC(synced).isEmpty {
+                            return decoded
+                        }
+                        if let plain = decoded.plainLyrics, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            exactFallback = decoded
+                        }
+                    }
+                } catch {
+                    try Task.checkCancellation()
+                    exactError = error
                 }
-                exactFallback = decoded
             }
         }
 
@@ -206,18 +233,38 @@ final class LyricsService {
         if var comps = URLComponents(string: "https://lrclib.net/api/search") {
             let query = artist.isEmpty ? title : "\(artist) \(title)"
             comps.queryItems = [URLQueryItem(name: "q", value: query)]
-            if let url = comps.url,
-               let (data, resp) = try? await URLSession.shared.data(from: url),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
-               let list = try? JSONDecoder().decode([LRCLibResponse].self, from: data) {
-                if let synced = list.first(where: { !($0.syncedLyrics ?? "").isEmpty }) {
-                    return synced
+            if let url = comps.url {
+                do {
+                    if let data = try await requestLyrics(at: url, session: session) {
+                        let list = try JSONDecoder().decode([LRCLibResponse].self, from: data)
+                        if let synced = list.first(where: { $0.syncedLyrics.map { !parseLRC($0).isEmpty } ?? false }) {
+                            return synced
+                        }
+                        if let result = exactFallback ?? list.first(where: {
+                            !($0.plainLyrics ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        }) {
+                            return result
+                        }
+                    }
+                } catch {
+                    try Task.checkCancellation()
+                    if let exactFallback { return exactFallback }
+                    throw error
                 }
-                return exactFallback ?? list.first
             }
         }
 
+        if exactFallback == nil, let exactError { throw exactError }
         return exactFallback
+    }
+
+    private static func requestLyrics(at url: URL, session: URLSession) async throws -> Data? {
+        let (data, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: 8))
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: return data
+        case 404: return nil
+        default: throw URLError(.badServerResponse)
+        }
     }
 
     private static func parseLRC(_ lrc: String) -> [LyricLine] {

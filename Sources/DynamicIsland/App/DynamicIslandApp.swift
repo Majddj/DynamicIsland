@@ -24,6 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         notchController = NotchWindowController(viewModel: viewModel)
+        viewModel.onEdgeHUD = { [weak notchController] payload in
+            notchController?.showEdgeHUD(payload)
+        }
         setupMenuBar()
 
         if !viewModel.settings.hasCompletedOnboarding {
