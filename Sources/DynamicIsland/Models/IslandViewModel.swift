@@ -42,6 +42,8 @@ final class IslandViewModel {
     var isDropTargeted: Bool = false
     var isScreenLocked: Bool = false
     var lockAuthState: LockAuthState = .locked
+    var onEdgeHUD: ((HUDPayload) -> Void)?
+    var onHideEdgeHUD: (() -> Void)?
 
     private var hudDismissTask: Task<Void, Never>?
     private var hoverExpandTask: Task<Void, Never>?
@@ -137,6 +139,19 @@ final class IslandViewModel {
     }
 
     func presentHUD(_ payload: HUDPayload) {
+        // Volume is rendered by macOS in Control Center / native HUD only.
+        // Dynamic Island and custom Edge HUD never duplicate volume or brightness.
+        if payload.kind == .volume || payload.kind == .brightness {
+            onHideEdgeHUD?()
+            if case .hud = state {
+                hudDismissTask?.cancel()
+                withAnimation(.interpolatingSpring(stiffness: 320, damping: 28)) {
+                    state = hasActiveMedia ? .compact : .idle
+                }
+            }
+            return
+        }
+
         // Don't interrupt an open expanded panel unless it's a volume/brightness change
         if case .expanded = state { return }
 
@@ -154,6 +169,10 @@ final class IslandViewModel {
                 }
             }
         }
+    }
+
+    var playerPanelWidth: CGFloat {
+        lyrics.isEnabled && nowPlaying.info.hasTrack ? 620 : 360
     }
 
     func setHovering(_ hovering: Bool) {
@@ -202,7 +221,7 @@ final class IslandViewModel {
 
     func expandIfCollapsed() {
         if case .expanded = state { return }
-        expand(to: nil)
+        expand(to: shouldShowCompactMedia ? .player : nil)
     }
 
     func expand(to tab: ExpandedTab? = nil) {

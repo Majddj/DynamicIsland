@@ -18,6 +18,7 @@ enum IslandTheme: String, CaseIterable {
     case iphoneBlack = "iPhone Black"
 }
 
+
 @Observable
 final class AppSettings {
     static let shared = AppSettings()

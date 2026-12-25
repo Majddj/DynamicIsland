@@ -19,6 +19,7 @@ struct ExpandedView: View {
 
     @State private var showAudioPicker = false
     @State private var showTabMenu = false
+    @State private var favoriteFeedbackDismissTask: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: tab == .player ? 8 : 12) {
@@ -104,7 +105,17 @@ struct ExpandedView: View {
                 case .dashboard:
                     dashboardContent
                 case .player:
-                    fullPlayerContent
+                    if viewModel.lyrics.isEnabled && viewModel.nowPlaying.info.hasTrack {
+                        HStack(spacing: 16) {
+                            fullPlayerContent
+                                .frame(width: 304)
+                            Divider().frame(height: 76)
+                            LiveLyricsCaption(viewModel: viewModel)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    } else {
+                        fullPlayerContent
+                    }
                 case .calendar:
                     calendarListContent
                 case .shelf:
@@ -116,6 +127,72 @@ struct ExpandedView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, tab == .player ? 28 : 30)
         .padding(.bottom, tab == .player ? 10 : 16)
+        .overlay(alignment: .bottomTrailing) {
+            if let permission = viewModel.nowPlaying.favoritePermission {
+                favoriteFeedback(permission)
+                    .padding(.trailing, 22)
+                    .padding(.bottom, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: viewModel.nowPlaying.favoritePermission)
+        .onChange(of: viewModel.nowPlaying.favoritePermission) { _, permission in
+            favoriteFeedbackDismissTask?.cancel()
+            guard permission != nil else { return }
+            favoriteFeedbackDismissTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled else { return }
+                viewModel.nowPlaying.favoritePermission = nil
+            }
+        }
+    }
+
+    private func favoriteFeedback(_ permission: FavoritePermission) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: permission == .accessibility ? "hand.raised.fill" : "heart.slash")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(permission == .accessibility ? .orange : .white.opacity(0.75))
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(permission.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(permission.message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let url = permission.settingsURL {
+                    Button("Open Settings") {
+                        NSWorkspace.shared.open(url)
+                        viewModel.nowPlaying.favoritePermission = nil
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white)
+                    .padding(.top, 2)
+                }
+            }
+
+            Button {
+                viewModel.nowPlaying.favoritePermission = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(12)
+        .frame(maxWidth: 310, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(.white.opacity(0.12), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
     }
 
     private func tabPill(_ title: String, target: ExpandedTab, icon: String) -> some View {
@@ -210,20 +287,6 @@ struct ExpandedView: View {
                             .padding(8)
                             .contentShape(Rectangle())
                     }
-                    Button {
-                        Haptics.tap()
-                        viewModel.nowPlaying.toggleFavoriteCurrentTrack()
-                    } label: {
-                        let liked = viewModel.nowPlaying.isCurrentTrackFavorite
-                        Image(systemName: liked ? "heart.fill" : "heart")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(liked ? .pink : .white.opacity(0.6))
-                            .scaleEffect(liked ? 1.12 : 1.0)
-                            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: liked)
-                            .padding(8)
-                            .contentShape(Rectangle())
-                    }
-                    .help("Favorite Track")
                 }
                 .foregroundStyle(.white)
                 .buttonStyle(.plain)
@@ -309,10 +372,12 @@ struct ExpandedView: View {
                             .onTapGesture { viewModel.nowPlaying.openSourceApp() }
 
                         VStack(alignment: .leading, spacing: 2.5) {
-                            Text(info.hasTrack ? info.title : "Not Playing")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(info.hasTrack ? info.title : "Not Playing")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                            }
                             Text(info.hasTrack ? info.artist : "System Now Playing")
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.62))
@@ -332,9 +397,6 @@ struct ExpandedView: View {
                     .transition(trackSlideTransition)
                 }
                 .animation(.spring(response: 0.36, dampingFraction: 0.80), value: trackID)
-                .onChange(of: trackID) { _, _ in
-                    viewModel.lyrics.sync(title: info.title, artist: info.artist, duration: info.duration)
-                }
 
                 // Interactive progress bar with elapsed & remaining time
                 HStack(spacing: 8) {
@@ -399,18 +461,24 @@ struct ExpandedView: View {
                             viewModel.nowPlaying.toggleFavoriteCurrentTrack()
                         } label: {
                             let liked = viewModel.nowPlaying.isCurrentTrackFavorite
-                            Image(systemName: liked ? "heart.fill" : "heart")
-                                .font(.system(size: 15.5, weight: .semibold))
-                                .foregroundStyle(liked ? .pink : .white.opacity(0.65))
-                                .scaleEffect(liked ? 1.15 : 1.0)
-                                .animation(.spring(response: 0.25, dampingFraction: 0.6), value: liked)
-                                .padding(5)
-                                .contentShape(Rectangle())
+                            HStack(spacing: 5) {
+                                Image(systemName: liked ? "heart.fill" : "heart")
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .foregroundStyle(liked ? .pink : .white.opacity(0.65))
+                                    .scaleEffect(liked ? 1.15 : 1.0)
+                                    .animation(.spring(response: 0.25, dampingFraction: 0.6), value: liked)
+                                Text(liked ? "Liked" : "Like")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
+                            .padding(5)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Favorite Track")
+                        .accessibilityLabel(viewModel.nowPlaying.isCurrentTrackFavorite ? "Remove from Favorites" : "Like")
+                        .help("Like or unlike this track")
                     }
-                    .frame(width: 52, alignment: .leading)
+                    .frame(width: 90, alignment: .leading)
                     .pointingHandCursor()
 
                     Spacer()
@@ -467,9 +535,11 @@ struct ExpandedView: View {
                             viewModel.hudService.refreshAudioOutputDevices()
                             showAudioPicker.toggle()
                         } label: {
-                            Image(systemName: "airplayaudio")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(showAudioPicker ? .cyan : .white.opacity(0.65))
+                            Image(systemName: viewModel.hudService.defaultOutputIcon)
+                                .font(.system(size: 16, weight: .medium))
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(showAudioPicker ? .cyan : .white.opacity(0.9))
+                                .frame(width: 20, height: 20)
                         }
                         .buttonStyle(.plain)
                         .popover(isPresented: $showAudioPicker, arrowEdge: .bottom) {

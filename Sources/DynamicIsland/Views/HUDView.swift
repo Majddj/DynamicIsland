@@ -13,6 +13,21 @@ struct HUDView: View {
         }
     }
 
+    private var standardSideVerticalHUD: some View {
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(Color.white.opacity(0.16))
+
+            if let value = payload.value {
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(.white)
+                    .frame(height: 28 * CGFloat(min(max(value, 0), 1)))
+                    .animation(.interpolatingSpring(stiffness: 420, damping: 22), value: value)
+            }
+        }
+        .frame(width: 5, height: 28)
+    }
+
     private var bluetoothHUD: some View {
         let rawLevel = min(max(payload.value ?? 1.0, 0.01), 1.0)
         let level = CGFloat(rawLevel)
@@ -109,27 +124,18 @@ struct HUDView: View {
             Color.clear
                 .frame(width: NotchGeometry.current().notchWidth)
 
-            // Right wing: mini progress bar + percentage further from the notch
-            HStack(spacing: 6) {
+            // Right wing: vertical white level marker from the iPhone-style reference
+            HStack(spacing: 0) {
                 if let value = payload.value {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(.white.opacity(0.2))
-                            Capsule()
-                                .fill(payload.isMuted ? Color.red.opacity(0.8) : payload.accentColor)
-                                .frame(width: max(3, geo.size.width * CGFloat(min(max(value, 0), 1))))
-                                .animation(.interpolatingSpring(stiffness: 420, damping: 22), value: value)
-                        }
+                    ZStack(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(.white.opacity(0.16))
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(.white)
+                            .frame(height: max(3, 28 * CGFloat(min(max(value, 0), 1))))
+                            .animation(.interpolatingSpring(stiffness: 420, damping: 22), value: value)
                     }
-                    .frame(width: 44, height: 5)
-
-                    Text("\(Int(round(value * 100)))%")
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize()
+                    .frame(width: 5, height: 28)
                 } else {
                     Text(payload.subtitle ?? payload.title)
                         .font(.system(size: 11, weight: .semibold))

@@ -4,16 +4,73 @@ import Foundation
 import Observation
 import SwiftUI
 
+enum PlaybackRepeatMode: Int {
+    case off = 0
+    case one = 1
+    case all = 2
+
+    var next: PlaybackRepeatMode {
+        switch self {
+        case .off: .all
+        case .all: .one
+        case .one: .off
+        }
+    }
+}
+
+enum FavoritePermission: String, Identifiable {
+    case accessibility
+    case automation
+    case playerUnavailable
+
+    var title: String {
+        switch self {
+        case .accessibility: "Accessibility Access Not Detected"
+        case .automation: "Automation Access Required"
+        case .playerUnavailable: "Player Control Unavailable"
+        }
+    }
+
+    var id: String { rawValue }
+
+    var message: String {
+        switch self {
+        case .accessibility:
+            "macOS doesn't recognize Accessibility access for this copy of Dynamic Island. Remove its old entry in Privacy & Security → Accessibility, add the current app, enable it, then reopen Dynamic Island."
+        case .automation:
+            "Allow Dynamic Island to control Music in System Settings → Privacy & Security → Automation, then try again."
+        case .playerUnavailable:
+            "Dynamic Island couldn't find a Like button in the current music player."
+        }
+    }
+
+    var settingsURL: URL? {
+        switch self {
+        case .accessibility:
+            URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        case .automation:
+            URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
+        case .playerUnavailable:
+            nil
+        }
+    }
+}
+
 @Observable
 final class NowPlayingService {
     var onTrackChanged: ((String, String, TimeInterval) -> Void)?
     var info = NowPlayingInfo()
+    var favoritePermission: FavoritePermission?
+    private(set) var nowPlayingProcessIdentifier: pid_t?
+    private(set) var isShuffleEnabled = false
+    private(set) var repeatMode: PlaybackRepeatMode = .off
     var lastTransitionForward: Bool = true
     var isLoadingArtwork: Bool = false
     var artworkGeneration: Int = 0
     var trackChangeCount: Int = 0
     private var lastNonEmptyTitle: String = ""
     private var lastNotifiedTrackKey: String = ""
+    private var artworkLookupTask: Task<Void, Never>?
     var favoriteTracks: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "favoriteTracks") ?? [])
 
     private var currentTrackKey: String {
@@ -24,39 +81,99 @@ final class NowPlayingService {
         info.hasTrack && favoriteTracks.contains(currentTrackKey)
     }
 
-    func toggleFavoriteCurrentTrack() {
+    func toggleFavoriteCurrentTrack(requestPermission: Bool = true) {
         guard info.hasTrack else { return }
         let key = currentTrackKey
-        let nowLiked: Bool
-        if favoriteTracks.contains(key) {
-            favoriteTracks.remove(key)
-            nowLiked = false
-        } else {
-            favoriteTracks.insert(key)
-            nowLiked = true
+        let shouldLike = !favoriteTracks.contains(key)
+        let bundleID = resolvedPlayerBundleID()
+        favoritePermission = nil
+
+        guard !bundleID.isEmpty else {
+            if requestPermission {
+                favoritePermission = .playerUnavailable
+            }
+            return
         }
-        UserDefaults.standard.set(Array(favoriteTracks), forKey: "favoriteTracks")
-        sendLikeToActivePlayer(liked: nowLiked, bundleID: info.bundleIdentifier)
+        if bundleID != "com.apple.Music", !AXIsProcessTrusted() {
+            guard requestPermission else { return }
+            favoritePermission = .accessibility
+            return
+        }
+
+        sendLikeToActivePlayer(liked: shouldLike, bundleID: bundleID) { [weak self] result in
+            guard let self, self.currentTrackKey == key else { return }
+            switch result {
+            case .success:
+                if shouldLike {
+                    self.favoriteTracks.insert(key)
+                } else {
+                    self.favoriteTracks.remove(key)
+                }
+                UserDefaults.standard.set(Array(self.favoriteTracks), forKey: "favoriteTracks")
+            case .accessibility:
+                if requestPermission {
+                    self.favoritePermission = .accessibility
+                }
+            case .automation:
+                if requestPermission {
+                    self.favoritePermission = .automation
+                }
+            case .failed:
+                if requestPermission {
+                    self.favoritePermission = .playerUnavailable
+                }
+            }
+        }
     }
 
-    private func sendLikeToActivePlayer(liked: Bool, bundleID: String?) {
-        let running = NSWorkspace.shared.runningApplications
-        let resolvedBundleID: String = {
-            if let bundleID, !bundleID.isEmpty { return bundleID }
-            if running.contains(where: { ($0.bundleIdentifier ?? "").lowercased().contains("yandex") && ($0.bundleIdentifier ?? "").lowercased().contains("music") }) {
-                return "yandex.music"
-            }
-            if running.contains(where: { $0.bundleIdentifier == "com.spotify.client" }) {
-                return "com.spotify.client"
-            }
-            if running.contains(where: { $0.bundleIdentifier == "com.apple.Music" }) {
-                return "com.apple.Music"
-            }
-            return ""
-        }()
+    private enum FavoriteActionResult {
+        case success
+        case accessibility
+        case automation
+        case failed
+    }
 
-        let bid = resolvedBundleID
+    private func resolvedPlayerBundleID() -> String {
+        let running = NSWorkspace.shared.runningApplications
+        if let bundleID = info.bundleIdentifier, !bundleID.isEmpty,
+           bundleID != Bundle.main.bundleIdentifier,
+           bundleID != "com.apple.finder" {
+            return bundleID
+        }
+        if let processID = nowPlayingProcessIdentifier,
+           let app = running.first(where: { $0.processIdentifier == processID }),
+           let bundleID = app.bundleIdentifier,
+           bundleID != Bundle.main.bundleIdentifier {
+            return bundleID
+        }
+        if let app = running.first(where: {
+            ($0.bundleIdentifier ?? "").lowercased().contains("yandex")
+                && ($0.bundleIdentifier ?? "").lowercased().contains("music")
+        }), let bundleID = app.bundleIdentifier {
+            return bundleID
+        }
+        if running.contains(where: { $0.bundleIdentifier == "com.spotify.client" }) {
+            return "com.spotify.client"
+        }
+        if running.contains(where: { $0.bundleIdentifier == "com.apple.Music" }) {
+            return "com.apple.Music"
+        }
+        return ""
+    }
+
+    private func sendLikeToActivePlayer(
+        liked: Bool,
+        bundleID: String,
+        completion: @escaping (FavoriteActionResult) -> Void
+    ) {
+        guard !bundleID.isEmpty else {
+            completion(.failed)
+            return
+        }
+
+        let bid = bundleID
         DispatchQueue.global(qos: .userInitiated).async {
+            let result: FavoriteActionResult
             if bid == "com.apple.Music" {
                 let val = liked ? "true" : "false"
                 let scriptSource = """
@@ -74,16 +191,27 @@ final class NowPlayingService {
                 var error: NSDictionary?
                 if let script = NSAppleScript(source: scriptSource) {
                     script.executeAndReturnError(&error)
+                    result = error == nil ? .success : .automation
+                } else {
+                    result = .failed
                 }
             } else if bid.lowercased().contains("yandex") {
-                if !Self.pressLikeButtonViaAX(bundleIDSubstring: "yandex") {
-                    Self.clickYandexLikeButton()
-                }
+                let pressed = Self.pressLikeButtonViaAX(bundleIDSubstring: bid)
+                result = pressed || Self.clickYandexLikeButton()
+                    ? .success
+                    : (AXIsProcessTrusted() ? .failed : .accessibility)
             } else if bid == "com.spotify.client" {
-                if !Self.pressLikeButtonViaAX(bundleIDSubstring: "com.spotify.client") {
-                    // Fallback: native CGEvent Option+Shift+B (keyCode 11)
-                    Self.sendKeyToApp(bundleIDSubstring: "com.spotify.client", keyCode: 11, flags: [.maskAlternate, .maskShift])
-                }
+                let pressed = Self.pressLikeButtonViaAX(bundleIDSubstring: bid)
+                result = pressed || Self.sendKeyToApp(bundleIDSubstring: bid, keyCode: 11, flags: [.maskAlternate, .maskShift])
+                    ? .success
+                    : (AXIsProcessTrusted() ? .failed : .accessibility)
+            } else if Self.pressLikeButtonViaAX(bundleIDSubstring: bid) {
+                result = .success
+            } else {
+                result = .failed
+            }
+            DispatchQueue.main.async {
+                completion(result)
             }
         }
     }
@@ -96,12 +224,12 @@ final class NowPlayingService {
         return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
     }
 
-    private static func clickYandexLikeButton() {
+    private static func clickYandexLikeButton() -> Bool {
         let previousApp = NSWorkspace.shared.frontmostApplication
         guard let target = NSWorkspace.shared.runningApplications.first(where: {
             ($0.bundleIdentifier ?? "").lowercased().contains("yandex")
                 && ($0.bundleIdentifier ?? "").lowercased().contains("music")
-        }) else { return }
+        }) else { return false }
 
         let appElement = AXUIElementCreateApplication(target.processIdentifier)
         AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
@@ -109,7 +237,7 @@ final class NowPlayingService {
         guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
               let windows = windowsRef as? [AXUIElement],
               let window = windows.first else {
-            return
+            return false
         }
 
         var positionRef: CFTypeRef?
@@ -120,7 +248,7 @@ final class NowPlayingService {
               let sizeValue = sizeRef,
               CFGetTypeID(positionValue) == AXValueGetTypeID(),
               CFGetTypeID(sizeValue) == AXValueGetTypeID() else {
-            return
+            return false
         }
 
         var origin = CGPoint.zero
@@ -129,7 +257,7 @@ final class NowPlayingService {
               AXValueGetValue(sizeValue as! AXValue, .cgSize, &size),
               size.width > 500,
               size.height > 300 else {
-            return
+            return false
         }
 
         // Yandex Music's desktop player bar places the track heart near 74% of the
@@ -173,6 +301,7 @@ final class NowPlayingService {
                 }
             }
         }
+        return true
     }
 
     private static func findPlayerLikeButton(bundleIDSubstring: String) -> AXUIElement? {
@@ -340,11 +469,11 @@ final class NowPlayingService {
         }
     }
 
-    private static func sendKeyToApp(bundleIDSubstring: String, keyCode: CGKeyCode, flags: CGEventFlags) {
+    private static func sendKeyToApp(bundleIDSubstring: String, keyCode: CGKeyCode, flags: CGEventFlags) -> Bool {
         let prevApp = NSWorkspace.shared.frontmostApplication
         guard let target = NSWorkspace.shared.runningApplications.first(where: {
             ($0.bundleIdentifier ?? "").lowercased().contains(bundleIDSubstring.lowercased())
-        }) else { return }
+        }) else { return false }
 
         DispatchQueue.main.async {
             target.activate(options: [.activateAllWindows])
@@ -364,6 +493,7 @@ final class NowPlayingService {
                 }
             }
         }
+        return true
     }
 
     private var helperProcess: Process?
@@ -403,11 +533,17 @@ final class NowPlayingService {
 
         typealias MRRegister = @convention(c) (DispatchQueue) -> Void
         typealias MRGetInfo = @convention(c) (DispatchQueue, @escaping ([String: Any]?) -> Void) -> Void
+        typealias MRGetAppDisplayID = @convention(c) (DispatchQueue, @escaping (CFString?) -> Void) -> Void
+        typealias MRGetAppPID = @convention(c) (DispatchQueue, @escaping (Int32) -> Void) -> Void
         typealias MRSendCmd = @convention(c) (UInt32, AnyObject?) -> Bool
         typealias MRSetElapsed = @convention(c) (Double) -> Void
 
         let mrRegister = unsafeBitCast(dlsym(handle, "MRMediaRemoteRegisterForNowPlayingNotifications")!, to: MRRegister.self)
         let mrGetInfo = unsafeBitCast(dlsym(handle, "MRMediaRemoteGetNowPlayingInfo")!, to: MRGetInfo.self)
+        let mrGetAppDisplayID = dlsym(handle, "MRMediaRemoteGetNowPlayingApplicationDisplayID")
+            .map { unsafeBitCast($0, to: MRGetAppDisplayID.self) }
+        let mrGetAppPID = dlsym(handle, "MRMediaRemoteGetNowPlayingApplicationPID")
+            .map { unsafeBitCast($0, to: MRGetAppPID.self) }
         let mrSendCmd = unsafeBitCast(dlsym(handle, "MRMediaRemoteSendCommand")!, to: MRSendCmd.self)
         let mrSetElapsed = unsafeBitCast(dlsym(handle, "MRMediaRemoteSetElapsedTime")!, to: MRSetElapsed.self)
 
@@ -427,13 +563,25 @@ final class NowPlayingService {
                     payload["duration"] = dict["kMRMediaRemoteNowPlayingInfoDuration"] as? Double ?? 0
                     payload["elapsed"] = dict["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double ?? 0
                     payload["rate"] = dict["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? Double ?? 0
+                    if let isExplicit = dict["kMRMediaRemoteNowPlayingInfoIsExplicit"] as? Bool
+                        ?? dict["isExplicit"] as? Bool {
+                        payload["isExplicit"] = isExplicit
+                    }
+                    if let mode = dict["kMRMediaRemoteNowPlayingInfoShuffleMode"] as? Int {
+                        payload["shuffleMode"] = mode
+                    }
+                    if let mode = dict["kMRMediaRemoteNowPlayingInfoRepeatMode"] as? Int {
+                        payload["repeatMode"] = mode
+                    }
                     if let ts = dict["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date {
                         payload["timestamp"] = ts.timeIntervalSince1970
                     }
                     if let artData = dict["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data, !artData.isEmpty {
                         pendingArtworkTitle = ""
                         artworkRetries = 0
-                        let key = "\\(title)-\\(artData.count)"
+                        let artist = dict["kMRMediaRemoteNowPlayingInfoArtist"] as? String ?? ""
+                        let album = dict["kMRMediaRemoteNowPlayingInfoAlbum"] as? String ?? ""
+                        let key = "\\(title)-\\(artist)-\\(album)-\\(artData.count)"
                         if key != lastArtworkKey {
                             lastArtworkKey = key
                             payload["artwork"] = artData.base64EncodedString()
@@ -451,10 +599,37 @@ final class NowPlayingService {
                         }
                     }
                 }
-                if let data = try? JSONSerialization.data(withJSONObject: payload),
-                   let line = String(data: data, encoding: .utf8) {
-                    print(line)
-                    fflush(stdout)
+                let emitPayload = {
+                    if let data = try? JSONSerialization.data(withJSONObject: payload),
+                       let line = String(data: data, encoding: .utf8) {
+                        print(line)
+                        fflush(stdout)
+                    }
+                }
+                let emitWithDisplayID = {
+                    if let mrGetAppDisplayID {
+                        mrGetAppDisplayID(ioQueue) { displayID in
+                            if let displayID {
+                                let bundleID = displayID as String
+                                if !bundleID.isEmpty {
+                                    payload["bundleID"] = bundleID
+                                }
+                            }
+                            emitPayload()
+                        }
+                    } else {
+                        emitPayload()
+                    }
+                }
+                if let mrGetAppPID {
+                    mrGetAppPID(ioQueue) { pid in
+                        if pid > 0 {
+                            payload["sourcePID"] = pid
+                        }
+                        emitWithDisplayID()
+                    }
+                } else {
+                    emitWithDisplayID()
                 }
             }
         }
@@ -488,6 +663,10 @@ final class NowPlayingService {
                         _ = mrSendCmd(4, nil)
                     case "prev":
                         _ = mrSendCmd(5, nil)
+                    case "shuffle":
+                        _ = mrSendCmd(6, nil)
+                    case "repeat":
+                        _ = mrSendCmd(7, nil)
                     case "seek":
                         if parts.count > 1, let sec = Double(parts[1]) {
                             mrSetElapsed(sec)
@@ -551,6 +730,10 @@ final class NowPlayingService {
                     try? await Task.sleep(for: .seconds(1.5))
                     guard let self, !Task.isCancelled else { return }
                     self.info = NowPlayingInfo()
+                    self.nowPlayingProcessIdentifier = nil
+                    self.lastNonEmptyTitle = ""
+                    self.lastNotifiedTrackKey = ""
+                    self.onTrackChanged?("", "", 0)
                     self.emptyTrackClearTask = nil
                 }
             }
@@ -565,6 +748,13 @@ final class NowPlayingService {
         let elapsed = dict["elapsed"] as? Double ?? 0
         let rate = dict["rate"] as? Double ?? 0
         let bundleID = dict["bundleID"] as? String
+        let sourcePID = (dict["sourcePID"] as? NSNumber)?.int32Value
+        if let mode = dict["shuffleMode"] as? Int {
+            isShuffleEnabled = mode != 0
+        }
+        if let mode = dict["repeatMode"] as? Int, let parsedMode = PlaybackRepeatMode(rawValue: mode) {
+            repeatMode = parsedMode
+        }
         let updatedAt: Date
         if let ts = dict["timestamp"] as? Double, ts > 0 {
             updatedAt = Date(timeIntervalSince1970: ts)
@@ -585,10 +775,18 @@ final class NowPlayingService {
             isScrubbing = false
         }
         let trackKey = "\(title)—\(artist)"
-        if !title.isEmpty && trackKey != lastNotifiedTrackKey {
+        let trackChanged = trackKey != lastNotifiedTrackKey
+        if let sourcePID, sourcePID > 0 {
+            nowPlayingProcessIdentifier = pid_t(sourcePID)
+        } else if trackChanged {
+            nowPlayingProcessIdentifier = nil
+        }
+        let isExplicit = dict["isExplicit"] as? Bool ?? (trackChanged ? false : info.isExplicit)
+        let durationBecameKnown = info.duration <= 0 && duration > 0
+        if trackChanged {
             lastNotifiedTrackKey = trackKey
-            onTrackChanged?(title, artist, duration)
             syncLikedStateFromPlayer(title: title, artist: artist)
+            loadHighResolutionArtwork(title: title, artist: artist, album: album)
         }
         // Reset artwork when switching tracks so a missing cover never shows the previous track's artwork
         let currentArtwork = titleChanged ? nil : info.artwork
@@ -598,7 +796,7 @@ final class NowPlayingService {
             ? min(max(elapsed + max(0, Date().timeIntervalSince(updatedAt)) * (rate > 0 ? rate : 1.0), 0), duration > 0 ? duration : .greatestFiniteMagnitude)
             : elapsed
         let drift = abs(bridgeElapsed - info.currentElapsed)
-        let holdLocalElapsed = !titleChanged && (
+        let holdLocalElapsed = !trackChanged && !durationBecameKnown && (
             isScrubbing ||
             Date().timeIntervalSince(lastSeekAt) < 0.85 ||
             (effectivePlaying && info.isPlaying && drift < 0.6)
@@ -613,6 +811,7 @@ final class NowPlayingService {
             duration: duration,
             elapsedTime: effectiveElapsed,
             isPlaying: effectivePlaying,
+            isExplicit: isExplicit,
             playbackRate: rate > 0 ? rate : 1.0,
             artwork: currentArtwork,
             accentColor: currentAccent,
@@ -622,6 +821,9 @@ final class NowPlayingService {
         if updated != info {
             info = updated
         }
+        if trackChanged || durationBecameKnown {
+            onTrackChanged?(title, artist, duration)
+        }
 
         if let b64 = dict["artwork"] as? String {
             DispatchQueue.global(qos: .userInteractive).async { [weak self] in
@@ -630,6 +832,11 @@ final class NowPlayingService {
                 let accent = img.dominantAccentColor()
                 DispatchQueue.main.async {
                     guard let self, self.info.title == title else { return }
+                    if let currentArtwork = self.info.artwork,
+                       Self.pixelSize(of: currentArtwork) >= Self.pixelSize(of: img) {
+                        self.isLoadingArtwork = false
+                        return
+                    }
                     self.info.artwork = img
                     self.info.accentColor = accent
                     self.artworkGeneration += 1
@@ -637,6 +844,114 @@ final class NowPlayingService {
                 }
             }
         }
+    }
+
+    private struct ITunesSearchResponse: Decodable {
+        struct Result: Decodable {
+            let trackName: String?
+            let artistName: String?
+            let collectionName: String?
+            let artworkUrl100: URL?
+        }
+
+        let results: [Result]
+    }
+
+    private func loadHighResolutionArtwork(title: String, artist: String, album: String) {
+        artworkLookupTask?.cancel()
+        artworkLookupTask = Task { [weak self] in
+            do {
+                var components = URLComponents(string: "https://itunes.apple.com/search")
+                components?.queryItems = [
+                    URLQueryItem(name: "term", value: "\(artist) \(title)"),
+                    URLQueryItem(name: "entity", value: "song"),
+                    URLQueryItem(name: "limit", value: "20")
+                ]
+                guard let url = components?.url else { return }
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 8
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let response = response as? HTTPURLResponse,
+                      (200..<300).contains(response.statusCode) else {
+                    NSLog("High-resolution artwork lookup failed: unexpected HTTP response")
+                    return
+                }
+                try Task.checkCancellation()
+
+                let search = try JSONDecoder().decode(ITunesSearchResponse.self, from: data)
+                let normalizedTitle = Self.normalizedMetadata(title)
+                let normalizedArtist = Self.normalizedMetadata(artist)
+                let normalizedAlbum = Self.normalizedMetadata(album)
+                let matchingResults = search.results.filter { result in
+                    guard let resultTitle = result.trackName,
+                          let resultArtist = result.artistName else { return false }
+                    let candidateTitle = Self.normalizedMetadata(resultTitle)
+                    let candidateArtist = Self.normalizedMetadata(resultArtist)
+                    return candidateTitle == normalizedTitle &&
+                        (candidateArtist == normalizedArtist ||
+                         candidateArtist.contains(normalizedArtist) ||
+                         normalizedArtist.contains(candidateArtist))
+                }
+                let matchingResult = matchingResults.first { result in
+                    guard !normalizedAlbum.isEmpty, let resultAlbum = result.collectionName else { return false }
+                    return Self.normalizedMetadata(resultAlbum) == normalizedAlbum
+                } ?? matchingResults.first
+                guard let artworkURL = matchingResult?.artworkUrl100,
+                      let highResolutionURL = Self.highResolutionArtworkURL(from: artworkURL) else { return }
+
+                let (imageData, imageResponse) = try await URLSession.shared.data(from: highResolutionURL)
+                guard let imageResponse = imageResponse as? HTTPURLResponse,
+                      (200..<300).contains(imageResponse.statusCode),
+                      let image = NSImage(data: imageData) else {
+                    NSLog("High-resolution artwork download failed: invalid image response")
+                    return
+                }
+                try Task.checkCancellation()
+                let accent = image.dominantAccentColor()
+
+                guard let self,
+                      self.info.title == title,
+                      self.info.artist == artist else { return }
+                if let currentArtwork = self.info.artwork,
+                   Self.pixelSize(of: currentArtwork) >= Self.pixelSize(of: image) {
+                    return
+                }
+                self.info.artwork = image
+                self.info.accentColor = accent
+                self.artworkGeneration += 1
+                self.isLoadingArtwork = false
+            } catch is CancellationError {
+                return
+            } catch {
+                NSLog("High-resolution artwork lookup failed: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    private static func normalizedMetadata(_ value: String) -> String {
+        value
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) }
+            .map(String.init)
+            .joined()
+    }
+
+    private static func highResolutionArtworkURL(from url: URL) -> URL? {
+        let path = url.path.replacingOccurrences(of: "100x100bb", with: "1200x1200bb")
+        guard path != url.path else { return nil }
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.path = path
+        return components?.url
+    }
+
+    private static func pixelSize(of image: NSImage) -> Int {
+        guard let cgImage = image.cgImage(
+            forProposedRect: nil,
+            context: nil,
+            hints: nil
+        ) else { return 0 }
+        return max(cgImage.width, cgImage.height)
     }
 
     private func sendBridgeCommand(_ command: String) {
@@ -661,6 +976,16 @@ final class NowPlayingService {
         lastTransitionForward = false
         isLoadingArtwork = true
         sendBridgeCommand("prev")
+    }
+
+    func advanceRepeatMode() {
+        repeatMode = repeatMode.next
+        sendBridgeCommand("repeat")
+    }
+
+    func advanceShuffleMode() {
+        isShuffleEnabled.toggle()
+        sendBridgeCommand("shuffle")
     }
 
     func previewSeek(to seconds: TimeInterval) {

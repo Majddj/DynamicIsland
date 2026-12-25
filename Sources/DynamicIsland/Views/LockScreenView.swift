@@ -126,130 +126,55 @@ struct LockScreenNotchView: View {
     }
 }
 
-private struct LockScreenFloatingLyricsView: View {
-    let viewModel: IslandViewModel
+private struct TrackTintBackdrop: View {
+    let color: Color
+    let artwork: NSImage?
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !viewModel.nowPlaying.info.isPlaying)) { _ in
-            let info = viewModel.nowPlaying.info
-            let elapsed = info.currentElapsed
-
-            VStack(spacing: 6) {
-                if viewModel.lyrics.isLoading {
-                    Text("Loading captions…")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.45))
-                } else if let lines = viewModel.lyrics.sideLines(at: elapsed, duration: info.duration) {
-                    if let prev = lines.prev {
-                        Text(prev)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.30))
-                            .lineLimit(1)
-                    }
-                    KaraokeLyricText(
-                        text: lines.current,
-                        progress: lines.progress,
-                        font: .system(size: 20, weight: .bold),
-                        lineLimit: 2
-                    )
-                    .multilineTextAlignment(.center)
-                    .shadow(color: .black.opacity(0.55), radius: 10, y: 2)
-                    .id(lines.current)
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .offset(y: 6)),
-                        removal: .opacity.combined(with: .offset(y: -6))
-                    ))
-                    if let next1 = lines.next1 {
-                        Text(next1)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.42))
-                            .lineLimit(1)
-                    }
-                } else {
-                    Text(viewModel.lyrics.statusMessage ?? "No captions available")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.45))
+        GeometryReader { proxy in
+            ZStack {
+                color
+                if let artwork {
+                    Image(nsImage: artwork)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .blur(radius: 55)
+                        .overlay(color.opacity(0.62).blendMode(.color))
                 }
+                Color.black.opacity(0.18)
             }
-            .padding(.horizontal, 36)
-            .padding(.vertical, 18)
-            .frame(maxWidth: 500)
-            .multilineTextAlignment(.center)
-            .background(
-                EllipticalGradient(
-                    stops: [
-                        .init(color: Color.black.opacity(0.55), location: 0.0),
-                        .init(color: Color.black.opacity(0.32), location: 0.55),
-                        .init(color: Color.clear, location: 1.0)
-                    ],
-                    center: .center
-                )
-                .blur(radius: 18)
-            )
-            .animation(.easeOut(duration: 0.25), value: viewModel.lyrics.sideLines(at: elapsed, duration: info.duration)?.current)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
         }
     }
-}
-
-private struct SubtleBlurBackdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        view.appearance = NSAppearance(named: .darkAqua)
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 /// iPhone-style Lock Screen music player + Full-Screen Artwork Mode on tap.
 struct LockScreenMusicCardView: View {
     let viewModel: IslandViewModel
-    @State private var isArtworkExpanded = false
+    @State private var isArtworkExpanded = true
+    @State private var isProgressHovered = false
     @State private var lastExpandedAt: Date = .distantPast
+
+    init(viewModel: IslandViewModel) {
+        self.viewModel = viewModel
+    }
 
     var body: some View {
         let info = viewModel.nowPlaying.info
         let accent = info.accentColor
 
         ZStack {
-            // Subtle blur + shimmering track-colored tint backdrop
+            // Fully replace the wallpaper with a blurred, track-colored backdrop.
             if isArtworkExpanded {
-                ZStack {
-                    SubtleBlurBackdrop()
-                        .opacity(0.45)
-
-                    TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
-                        let t = timeline.date.timeIntervalSinceReferenceDate
-                        let cx = 0.5 + 0.14 * sin(t * 0.45)
-                        let cy = 0.42 + 0.10 * cos(t * 0.35)
-                        RadialGradient(
-                            colors: [
-                                accent.opacity(0.22),
-                                accent.opacity(0.08),
-                                Color.clear
-                            ],
-                            center: UnitPoint(x: cx, y: cy),
-                            startRadius: 30,
-                            endRadius: 560
-                        )
-                    }
-                }
-                .ignoresSafeArea()
-                .transition(.opacity)
-                .onTapGesture {
-                    guard Date().timeIntervalSince(lastExpandedAt) > 0.5 else { return }
-                    Haptics.tap()
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
-                        isArtworkExpanded = false
-                    }
-                }
+                TrackTintBackdrop(color: accent, artwork: info.artwork)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .animation(.easeInOut(duration: 0.45), value: viewModel.nowPlaying.artworkGeneration)
             }
 
             VStack(spacing: 0) {
-                // Top Dynamic Island lock pill pinned to the physical notch on Lock Screen
                 ZStack {
                     NotchShape(topCornerRadius: 10, bottomCornerRadius: 14)
                         .fill(.black)
@@ -263,60 +188,118 @@ struct LockScreenMusicCardView: View {
                 Spacer()
 
                 if info.hasTrack {
-                    if viewModel.lyrics.isEnabled {
-                        LockScreenFloatingLyricsView(viewModel: viewModel)
-                            .padding(.bottom, 16)
-                            .allowsHitTesting(false)
-                            .transition(.opacity)
-                    }
-
                     if isArtworkExpanded {
-                    // Centered album artwork (sized so it stays above macOS Lock Screen avatar & username)
-                    Group {
-                        if let art = info.artwork {
-                            Image(nsImage: art)
-                                .resizable()
-                                .interpolation(.high)
-                                .antialiased(true)
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 200, height: 200)
-                                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                        .strokeBorder(.white.opacity(0.22), lineWidth: 0.8)
-                                )
-                                .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
-                        } else {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .fill(.white.opacity(0.12))
-                                Image(systemName: "music.note")
-                                    .font(.system(size: 52, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.6))
-                            }
-                            .frame(width: 200, height: 200)
-                        }
+                        expandedPlayer(info: info, accent: accent)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(.top, 70)
+                            .padding(.bottom, 90)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    } else {
+                        iOSLockMusicCard(info: info, accent: accent)
+                            .padding(.bottom, 260)
                     }
-                    .scaleEffect(info.isPlaying ? 1.0 : 0.88)
-                    .animation(.spring(response: 0.4, dampingFraction: 0.75), value: info.isPlaying)
-                    .onTapGesture {
-                        guard Date().timeIntervalSince(lastExpandedAt) > 0.35 else { return }
-                        Haptics.tap()
-                        withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
-                            isArtworkExpanded = false
-                        }
-                    }
-                    .transition(.scale(scale: 0.55).combined(with: .opacity))
-                    .padding(.bottom, 18)
-                }
-
-                // iPhone Lock Screen Glass Music Card (positioned well above macOS Lock Screen avatar & username)
-                    iOSLockMusicCard(info: info, accent: accent)
-                        .padding(.bottom, isArtworkExpanded ? 240 : 260)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.spring(response: 0.45, dampingFraction: 0.82), value: isArtworkExpanded)
+    }
+
+    @ViewBuilder
+    private func expandedPlayer(info: NowPlayingInfo, accent: Color) -> some View {
+        let artworkView = Group {
+            if let art = info.artwork {
+                Image(nsImage: art)
+                    .resizable()
+                    .interpolation(.high)
+                    .antialiased(true)
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Color.white.opacity(0.12)
+                    Image(systemName: "music.note")
+                        .font(.system(size: 52, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+        }
+        .frame(width: 280, height: 280)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
+        .onTapGesture {
+            Haptics.tap()
+            lastExpandedAt = Date()
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+                isArtworkExpanded = false
+            }
+        }
+
+        let artworkWithTimeline = VStack(spacing: 10) {
+            artworkView
+
+            if info.duration > 0 {
+                TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                    VStack(spacing: 5) {
+                        GeometryReader { geometry in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(.white.opacity(0.24))
+                                    .frame(height: isProgressHovered ? 8 : 5.5)
+                                Capsule()
+                                    .fill(.white.opacity(0.95))
+                                    .frame(
+                                        width: max(4, geometry.size.width * CGFloat(info.progress)),
+                                        height: isProgressHovered ? 8 : 5.5
+                                    )
+                            }
+                            .frame(maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .onHover { isProgressHovered = $0 }
+                            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isProgressHovered)
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        guard info.duration > 0, geometry.size.width > 0 else { return }
+                                        let ratio = min(max(value.location.x / geometry.size.width, 0), 1)
+                                        viewModel.nowPlaying.previewSeek(to: Double(ratio) * info.duration)
+                                    }
+                                    .onEnded { value in
+                                        guard info.duration > 0, geometry.size.width > 0 else { return }
+                                        let ratio = min(max(value.location.x / geometry.size.width, 0), 1)
+                                        viewModel.nowPlaying.seek(to: Double(ratio) * info.duration)
+                                    }
+                            )
+                        }
+                        .frame(height: 16)
+
+                        HStack {
+                            Text(formatTime(info.currentElapsed))
+                            Spacer()
+                            Text("-\(formatTime(max(info.duration - info.currentElapsed, 0)))")
+                        }
+                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.72))
+                    }
+                }
+            }
+        }
+        .frame(width: 280)
+
+        if viewModel.lyrics.isEnabled {
+            HStack(spacing: 34) {
+                artworkWithTimeline
+                LiveLyricsCaption(
+                    viewModel: viewModel,
+                    fontScale: 1.35,
+                    rowSpacing: 58,
+                    transitionDuration: 0.3
+                )
+                .frame(width: 380, height: 174)
+            }
+        } else {
+            artworkWithTimeline
+        }
     }
 
     @ViewBuilder
@@ -334,10 +317,6 @@ struct LockScreenMusicCardView: View {
                                 .aspectRatio(contentMode: .fill)
                                 .frame(width: 66, height: 66)
                                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(.white.opacity(0.24), lineWidth: 0.7)
-                                )
                                 .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
                         } else {
                             ZStack {
@@ -362,14 +341,35 @@ struct LockScreenMusicCardView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(info.hasTrack ? info.title : "Not Playing")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(info.hasTrack ? info.title : "Not Playing")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        if info.isExplicit {
+                            Text("18+")
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.82))
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .stroke(.white.opacity(0.55), lineWidth: 1)
+                                }
+                                .fixedSize()
+                                .accessibilityLabel("Explicit content, 18 plus")
+                        }
+                    }
                     Text(info.hasTrack ? info.artist : "Play music to control here")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.72))
                         .lineLimit(1)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+                        isArtworkExpanded = true
+                    }
                 }
 
                 Spacer()
@@ -383,13 +383,18 @@ struct LockScreenMusicCardView: View {
                             ZStack(alignment: .leading) {
                                 Capsule()
                                     .fill(.white.opacity(0.24))
-                                    .frame(height: 5.5)
+                                    .frame(height: isProgressHovered ? 8 : 5.5)
                                 Capsule()
                                     .fill(.white.opacity(0.95))
-                                    .frame(width: max(4, geo.size.width * CGFloat(info.progress)), height: 5.5)
+                                    .frame(
+                                        width: max(4, geo.size.width * CGFloat(info.progress)),
+                                        height: isProgressHovered ? 8 : 5.5
+                                    )
                             }
                             .frame(maxHeight: .infinity)
                             .contentShape(Rectangle())
+                            .onHover { isProgressHovered = $0 }
+                            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isProgressHovered)
                             .gesture(
                                 DragGesture(minimumDistance: 0)
                                     .onChanged { value in
@@ -418,30 +423,31 @@ struct LockScreenMusicCardView: View {
                 }
             }
 
-            // Apple SF Symbol playback controls: ❤️ — ⏮️ ▶️ ⏭️ — AirPlay
-            HStack(spacing: 0) {
+            // Favorite and source-app actions stay at the edges; transport controls remain centered.
+            HStack {
                 Button {
                     Haptics.tap()
-                    viewModel.nowPlaying.toggleFavoriteCurrentTrack()
+                    viewModel.nowPlaying.toggleFavoriteCurrentTrack(requestPermission: false)
                 } label: {
-                    let liked = viewModel.nowPlaying.isCurrentTrackFavorite
-                    Image(systemName: liked ? "heart.fill" : "heart")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(liked ? .pink : .white.opacity(0.8))
-                        .frame(width: 36, height: 36)
+                    Image(systemName: viewModel.nowPlaying.isCurrentTrackFavorite ? "heart.fill" : "heart")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(viewModel.nowPlaying.isCurrentTrackFavorite ? Color.pink : Color.white.opacity(0.85))
+                        .frame(width: 34, height: 36)
                 }
                 .buttonStyle(.plain)
+                .help(viewModel.nowPlaying.isCurrentTrackFavorite ? "Remove from Favorites" : "Add to Favorites")
 
-                Spacer()
+                Spacer(minLength: 0)
 
-                HStack(spacing: 30) {
+                HStack(spacing: 24) {
                     Button {
                         Haptics.tap()
                         viewModel.nowPlaying.previousTrack()
                     } label: {
                         Image(systemName: "backward.fill")
-                            .font(.system(size: 23, weight: .semibold))
+                            .font(.system(size: 21, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.95))
+                            .frame(width: 34, height: 36)
                     }
                     .buttonStyle(.plain)
 
@@ -450,9 +456,9 @@ struct LockScreenMusicCardView: View {
                         viewModel.nowPlaying.togglePlayPause()
                     } label: {
                         Image(systemName: info.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 32, weight: .bold))
+                            .font(.system(size: 29, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 36)
+                            .frame(width: 38, height: 36)
                     }
                     .buttonStyle(.plain)
 
@@ -461,57 +467,48 @@ struct LockScreenMusicCardView: View {
                         viewModel.nowPlaying.nextTrack()
                     } label: {
                         Image(systemName: "forward.fill")
-                            .font(.system(size: 23, weight: .semibold))
+                            .font(.system(size: 21, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.95))
+                            .frame(width: 34, height: 36)
                     }
                     .buttonStyle(.plain)
                 }
 
-                Spacer()
+                Spacer(minLength: 0)
 
-                Image(systemName: "airplayaudio")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .frame(width: 36, height: 36)
+                Button {
+                    Haptics.tap()
+                    viewModel.nowPlaying.openSourceApp()
+                } label: {
+                    Image(systemName: "laptopcomputer")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 34, height: 36)
+                }
+                .buttonStyle(.plain)
+                .help("Open Source App")
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
         .frame(width: 344)
 
-        if #available(macOS 26.0, *) {
-            cardContent
-                .glassEffect(.regular, in: .rect(cornerRadius: 26))
-        } else {
-            cardContent
-                .background(
-                    RoundedGlassBlurView(cornerRadius: 26)
-                        .overlay(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.24), Color.white.opacity(0.04)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .blendMode(.plusLighter)
+        cardContent
+            .background(
+                RoundedGlassBlurView(cornerRadius: 26)
+                    .overlay(
+                        LinearGradient(
+                            stops: [
+                                .init(color: accent.opacity(0.42), location: 0),
+                                .init(color: accent.opacity(0.26), location: 0.58),
+                                .init(color: accent.opacity(0.18), location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                                .strokeBorder(
-                                    LinearGradient(
-                                        stops: [
-                                            .init(color: .white.opacity(0.55), location: 0.0),
-                                            .init(color: .white.opacity(0.22), location: 0.5),
-                                            .init(color: .white.opacity(0.14), location: 1.0)
-                                        ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 1.0
-                                )
-                        )
-                )
-        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            )
     }
 
     private func formatTime(_ seconds: TimeInterval) -> String {

@@ -59,6 +59,7 @@ struct NowPlayingInfo: Equatable {
     var duration: TimeInterval = 0
     var elapsedTime: TimeInterval = 0
     var isPlaying: Bool = false
+    var isExplicit: Bool = false
     var playbackRate: Double = 1.0
     var artwork: NSImage? = nil
     var accentColor: Color = Color(red: 0.58, green: 0.68, blue: 0.76)
@@ -70,9 +71,9 @@ struct NowPlayingInfo: Equatable {
     }
 
     var currentElapsed: TimeInterval {
-        guard isPlaying, duration > 0 else { return min(elapsedTime, duration) }
-        let delta = Date().timeIntervalSince(lastUpdated) * playbackRate
-        return min(max(elapsedTime + delta, 0), duration)
+        let delta = isPlaying ? max(0, Date().timeIntervalSince(lastUpdated)) * playbackRate : 0
+        let elapsed = max(elapsedTime + delta, 0)
+        return duration > 0 ? min(elapsed, duration) : elapsed
     }
 
     var progress: Double {
@@ -87,6 +88,7 @@ struct NowPlayingInfo: Equatable {
         lhs.duration == rhs.duration &&
         lhs.elapsedTime == rhs.elapsedTime &&
         lhs.isPlaying == rhs.isPlaying &&
+        lhs.isExplicit == rhs.isExplicit &&
         lhs.playbackRate == rhs.playbackRate &&
         lhs.bundleIdentifier == rhs.bundleIdentifier &&
         lhs.artwork === rhs.artwork

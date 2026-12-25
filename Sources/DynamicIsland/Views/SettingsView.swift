@@ -413,12 +413,29 @@ struct SettingsView: View {
 
     private func hudsSection(settings: Bindable<AppSettings>) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            sectionHeader(title: "System HUDs", subtitle: "Replace standard macOS overlays right inside the notch.")
+            sectionHeader(title: "System HUDs", subtitle: "Customize system overlays and volume display.")
 
             settingsCard {
-                toggleRow(icon: "speaker.wave.3.fill", color: .blue, title: "Volume HUD", subtitle: "CoreAudio output level & mute indicator", isOn: settings.enableVolumeHUD)
+                toggleRow(icon: "speaker.wave.3.fill", color: .blue, title: "Volume HUD", subtitle: "Custom volume indicator and native HUD suppression", isOn: settings.enableVolumeHUD)
+                Text(!viewModel.settings.enableVolumeHUD
+                     ? "Volume HUD is off; macOS handles volume keys normally."
+                     : viewModel.hudService.mediaKeyTapActive
+                        ? "Hardware volume keys are intercepted; native macOS HUD suppression is active."
+                        : "Allow Input Monitoring for Dynamic Island in System Settings to suppress the native macOS HUD.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(viewModel.settings.enableVolumeHUD && viewModel.hudService.mediaKeyTapActive ? .green : .orange)
+                if viewModel.settings.enableVolumeHUD && !viewModel.hudService.mediaKeyTapActive {
+                    Button("Open Input Monitoring Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .buttonStyle(.link)
+                    .padding(.leading, 40)
+                }
                 Divider().padding(.leading, 44)
-                toggleRow(icon: "sun.max.fill", color: .yellow, title: "Brightness HUD", subtitle: "Display brightness with ambient auto-brightness filter", isOn: settings.enableBrightnessHUD)
+                toggleRow(icon: "sun.max.fill", color: .yellow, title: "Brightness HUD", subtitle: "Use macOS Control Center / native brightness HUD", isOn: settings.enableBrightnessHUD)
                 Divider().padding(.leading, 44)
                 toggleRow(icon: "bolt.batteryblock.fill", color: .green, title: "Battery & Charging", subtitle: "Charger connection and low battery alerts", isOn: settings.enableBatteryHUD)
                 Divider().padding(.leading, 44)
