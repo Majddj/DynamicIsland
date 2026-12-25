@@ -458,16 +458,15 @@ struct ExpandedView: View {
 
                         Button {
                             Haptics.tap()
-                            viewModel.nowPlaying.toggleFavoriteCurrentTrack()
+                            viewModel.nowPlaying.advanceRepeatMode()
                         } label: {
-                            let liked = viewModel.nowPlaying.isCurrentTrackFavorite
+                            let mode = viewModel.nowPlaying.repeatMode
+                            let active = mode != .off
                             HStack(spacing: 5) {
-                                Image(systemName: liked ? "heart.fill" : "heart")
+                                Image(systemName: mode == .one ? "repeat.1" : "repeat")
                                     .font(.system(size: 15.5, weight: .semibold))
-                                    .foregroundStyle(liked ? .pink : .white.opacity(0.65))
-                                    .scaleEffect(liked ? 1.15 : 1.0)
-                                    .animation(.spring(response: 0.25, dampingFraction: 0.6), value: liked)
-                                Text(liked ? "Liked" : "Like")
+                                    .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.65))
+                                Text(mode == .off ? "Loop" : (mode == .one ? "Loop One" : "Loop All"))
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.85))
                             }
@@ -475,8 +474,8 @@ struct ExpandedView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(viewModel.nowPlaying.isCurrentTrackFavorite ? "Remove from Favorites" : "Like")
-                        .help("Like or unlike this track")
+                        .accessibilityLabel("Loop mode")
+                        .help("Cycle loop mode: off, loop all, loop one")
                     }
                     .frame(width: 90, alignment: .leading)
                     .pointingHandCursor()

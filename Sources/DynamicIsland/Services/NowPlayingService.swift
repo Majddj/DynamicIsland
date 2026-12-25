@@ -218,7 +218,11 @@ final class NowPlayingService {
 
     /// Searches the target app's Accessibility tree for the player-bar Like / Favorite button (bottom-most match) and presses it.
     private static func pressLikeButtonViaAX(bundleIDSubstring: String) -> Bool {
-        guard let button = findPlayerLikeButton(bundleIDSubstring: bundleIDSubstring) else {
+        pressPlayerButtonViaAX(bundleIDSubstring: bundleIDSubstring)
+    }
+
+    private static func pressPlayerButtonViaAX(bundleIDSubstring: String, matching: [String]? = nil) -> Bool {
+        guard let button = findPlayerLikeButton(bundleIDSubstring: bundleIDSubstring, matching: matching) else {
             return false
         }
         return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
@@ -304,7 +308,7 @@ final class NowPlayingService {
         return true
     }
 
-    private static func findPlayerLikeButton(bundleIDSubstring: String) -> AXUIElement? {
+    private static func findPlayerLikeButton(bundleIDSubstring: String, matching: [String]? = nil) -> AXUIElement? {
         guard let target = NSWorkspace.shared.runningApplications.first(where: {
             ($0.bundleIdentifier ?? "").lowercased().contains(bundleIDSubstring.lowercased())
         }) else { return nil }
@@ -319,7 +323,7 @@ final class NowPlayingService {
             return nil
         }
 
-        let keywords = [
+        let keywords = matching ?? [
             "нравится", "лайк", "убрать лайк", "добавить в коллекцию",
             "like", "unlike", "favorite", "save to your library", "remove from your library"
         ]
@@ -537,6 +541,7 @@ final class NowPlayingService {
         typealias MRGetAppPID = @convention(c) (DispatchQueue, @escaping (Int32) -> Void) -> Void
         typealias MRSendCmd = @convention(c) (UInt32, AnyObject?) -> Bool
         typealias MRSetElapsed = @convention(c) (Double) -> Void
+        typealias MRSetRepeat = @convention(c) (Int32) -> Void
 
         let mrRegister = unsafeBitCast(dlsym(handle, "MRMediaRemoteRegisterForNowPlayingNotifications")!, to: MRRegister.self)
         let mrGetInfo = unsafeBitCast(dlsym(handle, "MRMediaRemoteGetNowPlayingInfo")!, to: MRGetInfo.self)
@@ -546,6 +551,8 @@ final class NowPlayingService {
             .map { unsafeBitCast($0, to: MRGetAppPID.self) }
         let mrSendCmd = unsafeBitCast(dlsym(handle, "MRMediaRemoteSendCommand")!, to: MRSendCmd.self)
         let mrSetElapsed = unsafeBitCast(dlsym(handle, "MRMediaRemoteSetElapsedTime")!, to: MRSetElapsed.self)
+        let mrSetRepeat = dlsym(handle, "MRMediaRemoteSetRepeatMode")
+            .map { unsafeBitCast($0, to: MRSetRepeat.self) }
 
         let ioQueue = DispatchQueue(label: "com.dynamicisland.mr")
         var lastArtworkKey: String = ""
@@ -667,6 +674,14 @@ final class NowPlayingService {
                         _ = mrSendCmd(6, nil)
                     case "repeat":
                         _ = mrSendCmd(7, nil)
+                    case "setrepeat":
+                        if parts.count > 1, let raw = Int32(parts[1]) {
+                            if let mrSetRepeat {
+                                mrSetRepeat(raw)
+                            } else {
+                                _ = mrSendCmd(7, nil)
+                            }
+                        }
                     case "seek":
                         if parts.count > 1, let sec = Double(parts[1]) {
                             mrSetElapsed(sec)
@@ -785,7 +800,6 @@ final class NowPlayingService {
         let durationBecameKnown = info.duration <= 0 && duration > 0
         if trackChanged {
             lastNotifiedTrackKey = trackKey
-            syncLikedStateFromPlayer(title: title, artist: artist)
             loadHighResolutionArtwork(title: title, artist: artist, album: album)
         }
         // Reset artwork when switching tracks so a missing cover never shows the previous track's artwork
@@ -979,8 +993,44 @@ final class NowPlayingService {
     }
 
     func advanceRepeatMode() {
-        repeatMode = repeatMode.next
-        sendBridgeCommand("repeat")
+        setRepeatMode(repeatMode.next)
+    }
+
+    /// Sets the loop mode explicitly (off / loop all / loop one).
+    /// Apple Music: AppleScript `song repeat` (exact, no Accessibility needed).
+    /// Other players: MediaRemote set-repeat, verified against the player's reported
+    /// state; if the player ignores MediaRemote, the player's own repeat button is pressed.
+    func setRepeatMode(_ mode: PlaybackRepeatMode) {
+        repeatMode = mode
+        let bundleID = resolvedPlayerBundleID()
+
+        if bundleID == "com.apple.Music" {
+            let value: String = switch mode {
+            case .off: "off"
+            case .one: "one"
+            case .all: "all"
+            }
+            let source = "tell application \"Music\" to set song repeat to \(value)"
+            DispatchQueue.global(qos: .userInitiated).async {
+                var error: NSDictionary?
+                NSAppleScript(source: source)?.executeAndReturnError(&error)
+            }
+            return
+        }
+
+        sendBridgeCommand("setrepeat \(mode.rawValue)")
+
+        guard !bundleID.isEmpty else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            guard let self, self.info.hasTrack, self.repeatMode != mode else { return }
+            // Player ignored the MediaRemote command: press its own repeat control.
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = Self.pressPlayerButtonViaAX(
+                    bundleIDSubstring: bundleID,
+                    matching: ["повтор", "repeat", "loop"]
+                )
+            }
+        }
     }
 
     func advanceShuffleMode() {

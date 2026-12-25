@@ -427,15 +427,16 @@ struct LockScreenMusicCardView: View {
             HStack {
                 Button {
                     Haptics.tap()
-                    viewModel.nowPlaying.toggleFavoriteCurrentTrack(requestPermission: false)
+                    viewModel.nowPlaying.advanceRepeatMode()
                 } label: {
-                    Image(systemName: viewModel.nowPlaying.isCurrentTrackFavorite ? "heart.fill" : "heart")
+                    let mode = viewModel.nowPlaying.repeatMode
+                    Image(systemName: mode == .one ? "repeat.1" : "repeat")
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(viewModel.nowPlaying.isCurrentTrackFavorite ? Color.pink : Color.white.opacity(0.85))
+                        .foregroundStyle(mode == .off ? Color.white.opacity(0.85) : Color.cyan)
                         .frame(width: 34, height: 36)
                 }
                 .buttonStyle(.plain)
-                .help(viewModel.nowPlaying.isCurrentTrackFavorite ? "Remove from Favorites" : "Add to Favorites")
+                .help("Cycle loop mode: off, loop all, loop one")
 
                 Spacer(minLength: 0)
 
