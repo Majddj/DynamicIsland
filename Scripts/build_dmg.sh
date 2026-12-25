@@ -40,6 +40,8 @@ fi
 rm -rf "${STAGING_DIR}" "${DMG_NAME}"
 mkdir -p "${STAGING_DIR}"
 cp -R "${APP_BUNDLE}" "${STAGING_DIR}/${APP_BUNDLE}"
+chflags -R nohidden "${STAGING_DIR}/${APP_BUNDLE}"
+SetFile -a v "${STAGING_DIR}/${APP_BUNDLE}"
 ln -s /Applications "${STAGING_DIR}/Applications"
 
 echo "Creating ${DMG_NAME}..."

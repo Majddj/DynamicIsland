@@ -48,7 +48,6 @@ final class IslandViewModel {
     private var hudDismissTask: Task<Void, Never>?
     private var hoverExpandTask: Task<Void, Never>?
     private var hoverCollapseTask: Task<Void, Never>?
-    private var volumeHUDStyleObserver: NSObjectProtocol?
 
     var hasActiveMedia: Bool {
         nowPlaying.info.hasTrack && nowPlaying.info.isPlaying
@@ -68,13 +67,6 @@ final class IslandViewModel {
         }
         hudService.onHUD = { [weak self] payload in
             self?.presentHUD(payload)
-        }
-        volumeHUDStyleObserver = NotificationCenter.default.addObserver(
-            forName: .volumeHUDStyleDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.volumeHUDStyleDidChange()
         }
         DistributedNotificationCenter.default().addObserver(
             self,
@@ -147,27 +139,17 @@ final class IslandViewModel {
     }
 
     func presentHUD(_ payload: HUDPayload) {
-        if payload.kind == .volume {
-            guard settings.enableVolumeHUD else { return }
-            if settings.volumeHUDStyle == .separate {
-                onEdgeHUD?(payload)
-                return
-            }
+        // Volume is rendered by macOS in Control Center / native HUD only.
+        // Dynamic Island and custom Edge HUD never duplicate volume or brightness.
+        if payload.kind == .volume || payload.kind == .brightness {
             onHideEdgeHUD?()
-        } else if payload.kind == .brightness {
-            onEdgeHUD?(payload)
-            return
-        } else {
-            onEdgeHUD?(payload)
-        }
-
-        if payload.kind != .volume {
-            switch settings.hudPlacement {
-            case .left, .right:
-                return
-            case .bottom, .notch:
-                break
+            if case .hud = state {
+                hudDismissTask?.cancel()
+                withAnimation(.interpolatingSpring(stiffness: 320, damping: 28)) {
+                    state = hasActiveMedia ? .compact : .idle
+                }
             }
+            return
         }
 
         // Don't interrupt an open expanded panel unless it's a volume/brightness change
@@ -185,16 +167,6 @@ final class IslandViewModel {
                 if case .hud = self.state {
                     self.state = self.hasActiveMedia ? .compact : .idle
                 }
-            }
-        }
-    }
-
-    func volumeHUDStyleDidChange() {
-        onHideEdgeHUD?()
-        hudDismissTask?.cancel()
-        if case .hud(let payload) = state, payload.kind == .volume {
-            withAnimation(.interpolatingSpring(stiffness: 320, damping: 28)) {
-                state = hasActiveMedia ? .compact : .idle
             }
         }
     }

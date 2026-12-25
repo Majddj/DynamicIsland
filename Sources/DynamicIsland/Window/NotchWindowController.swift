@@ -312,18 +312,13 @@ final class NotchWindowController {
     }
 
     func showEdgeHUD(_ payload: HUDPayload) {
-        guard payload.kind == .volume || payload.kind == .brightness else { return }
+        guard payload.kind == .volume || payload.kind == .brightness || payload.kind == .battery else { return }
 
         let geom = viewModel.geometry
         let size: NSSize
         let rect: NSRect
         size = NSSize(width: 36, height: 140)
-        switch viewModel.settings.hudPlacement {
-        case .left:
-            rect = NSRect(x: geom.screenFrame.minX + 18, y: geom.screenFrame.midY - size.height / 2, width: size.width, height: size.height)
-        case .right, .bottom, .notch:
-            rect = NSRect(x: geom.screenFrame.maxX - size.width - 18, y: geom.screenFrame.midY - size.height / 2, width: size.width, height: size.height)
-        }
+        rect = NSRect(x: geom.screenFrame.maxX - size.width - 18, y: geom.screenFrame.midY - size.height / 2, width: size.width, height: size.height)
 
         if edgeHUDPanel == nil {
             let panel = NonActivatingNotchPanel(contentRect: rect)

@@ -427,7 +427,7 @@ struct LockScreenMusicCardView: View {
             HStack {
                 Button {
                     Haptics.tap()
-                    viewModel.nowPlaying.toggleFavoriteCurrentTrack()
+                    viewModel.nowPlaying.toggleFavoriteCurrentTrack(requestPermission: false)
                 } label: {
                     Image(systemName: viewModel.nowPlaying.isCurrentTrackFavorite ? "heart.fill" : "heart")
                         .font(.system(size: 17, weight: .semibold))

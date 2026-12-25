@@ -417,29 +417,6 @@ struct SettingsView: View {
 
             settingsCard {
                 toggleRow(icon: "speaker.wave.3.fill", color: .blue, title: "Volume HUD", subtitle: "Custom volume indicator and native HUD suppression", isOn: settings.enableVolumeHUD)
-                HStack(spacing: 12) {
-                    Image(systemName: "rectangle.on.rectangle")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
-                        .background(Color.blue.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Volume HUD Style")
-                            .font(.system(size: 13, weight: .medium))
-                        Text("Show it in the island or as a separate pill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Picker("", selection: settings.volumeHUDStyle) {
-                        Text("Island").tag(VolumeHUDStyle.dynamicIsland)
-                        Text("Separate").tag(VolumeHUDStyle.separate)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 150)
-                }
-                .padding(.vertical, 6)
                 Text(!viewModel.settings.enableVolumeHUD
                      ? "Volume HUD is off; macOS handles volume keys normally."
                      : viewModel.hudService.mediaKeyTapActive
@@ -458,30 +435,7 @@ struct SettingsView: View {
                     .padding(.leading, 40)
                 }
                 Divider().padding(.leading, 44)
-                toggleRow(icon: "sun.max.fill", color: .yellow, title: "Brightness HUD", subtitle: "Show when using the brightness keys", isOn: settings.enableBrightnessHUD)
-                HStack(spacing: 12) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
-                        .background(Color.yellow.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("HUD Placement")
-                            .font(.system(size: 13, weight: .medium))
-                        Text("Choose where volume, brightness, and system HUDs appear")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Picker("", selection: settings.hudPlacement) {
-                        ForEach(HUDPlacement.allCases, id: \.self) { placement in
-                            Text(placement.rawValue).tag(placement)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 150)
-                }
-                .padding(.vertical, 6)
+                toggleRow(icon: "sun.max.fill", color: .yellow, title: "Brightness HUD", subtitle: "Use macOS Control Center / native brightness HUD", isOn: settings.enableBrightnessHUD)
                 Divider().padding(.leading, 44)
                 toggleRow(icon: "bolt.batteryblock.fill", color: .green, title: "Battery & Charging", subtitle: "Charger connection and low battery alerts", isOn: settings.enableBatteryHUD)
                 Divider().padding(.leading, 44)
