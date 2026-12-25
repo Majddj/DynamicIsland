@@ -5,7 +5,9 @@ ICON_INPUT="${1:-}"
 APP_NAME="DynamicIsland"
 APP_BUNDLE="${APP_NAME}.app"
 DMG_NAME="${APP_NAME}.dmg"
+TEMP_DMG=".build/${APP_NAME}_temp.dmg"
 STAGING_DIR=".build/dmg_staging"
+MOUNT_DIR="/Volumes/${APP_NAME}"
 
 # If an image path is provided, convert it to Resources/AppIcon.icns
 if [ -n "${ICON_INPUT}" ]; then
@@ -36,21 +38,65 @@ fi
 # Build .app bundle
 ./Scripts/build_app.sh release
 
-# Package into .dmg with /Applications drag-and-drop link
-rm -rf "${STAGING_DIR}" "${DMG_NAME}"
+# Размонтируем старый образ, если он остался открытым
+if [ -d "${MOUNT_DIR}" ]; then
+    hdiutil detach "${MOUNT_DIR}" -force >/dev/null || true
+fi
+
+# Подготовка временной папки
+rm -rf "${STAGING_DIR}" "${DMG_NAME}" "${TEMP_DMG}"
 mkdir -p "${STAGING_DIR}"
-cp -R "${APP_BUNDLE}" "${STAGING_DIR}/${APP_BUNDLE}"
+
+# Копируем бандл и чистим атрибуты
+ditto "${APP_BUNDLE}" "${STAGING_DIR}/${APP_BUNDLE}"
 chflags -R nohidden "${STAGING_DIR}/${APP_BUNDLE}"
-SetFile -a v "${STAGING_DIR}/${APP_BUNDLE}"
+xattr -cr "${STAGING_DIR}/${APP_BUNDLE}"
+
+# Подписываем бандл локальной подписью, чтобы macOS не блокировала запуск
+codesign --force --deep --sign - "${STAGING_DIR}/${APP_BUNDLE}"
+
+# Создаем ссылку на Applications
 ln -s /Applications "${STAGING_DIR}/Applications"
 
-echo "Creating ${DMG_NAME}..."
+echo "Creating temporary ${DMG_NAME}..."
 hdiutil create \
     -volname "${APP_NAME}" \
     -srcfolder "${STAGING_DIR}" \
     -ov \
-    -format UDZO \
-    "${DMG_NAME}" >/dev/null
+    -format UDRW \
+    "${TEMP_DMG}" >/dev/null
 
-rm -rf "${STAGING_DIR}"
+# Монтируем образ и принудительно расставляем иконки в окне Finder
+hdiutil attach "${TEMP_DMG}" -mountpoint "${MOUNT_DIR}" -nobrowse >/dev/null
+sleep 1
+
+osascript <<EOF
+tell application "Finder"
+    tell disk "${APP_NAME}"
+        open
+        set current view of container window to icon view
+        set toolbar visible of container window to false
+        set statusbar visible of container window to false
+        set the bounds of container window to {400, 200, 900, 500}
+        set viewOptions to the icon view options of container window
+        set arrangement of viewOptions to not arranged
+        set icon size of viewOptions to 96
+        set position of item "${APP_BUNDLE}" of container window to {140, 140}
+        set position of item "Applications" of container window to {360, 140}
+        close
+        open
+        update without registering applications
+        delay 2
+        close
+    end tell
+end tell
+EOF
+
+sync
+hdiutil detach "${MOUNT_DIR}" >/dev/null
+
+echo "Compressing ${DMG_NAME}..."
+hdiutil convert "${TEMP_DMG}" -format UDZO -o "${DMG_NAME}" >/dev/null
+
+rm -rf "${STAGING_DIR}" "${TEMP_DMG}"
 echo "Built ${DMG_NAME} successfully."
