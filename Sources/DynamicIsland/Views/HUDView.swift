@@ -2,15 +2,66 @@ import SwiftUI
 
 struct HUDView: View {
     let payload: HUDPayload
+    var volume: Float = 0.5
+    var isMuted: Bool = false
+    var brightness: Float = 0.5
     @State private var spin3D = false
     @State private var ringProgress: CGFloat = 0
 
     var body: some View {
         if payload.kind == .bluetooth {
             bluetoothHUD
+        } else if payload.kind == .volume || payload.kind == .brightness {
+            levelHUD
         } else {
             standardHUD
         }
+    }
+
+    /// Volume on the left wing, brightness on the right wing, both as horizontal sliders.
+    private var levelHUD: some View {
+        HStack(spacing: 0) {
+            levelSide(
+                icon: isMuted ? "speaker.slash.fill"
+                    : (volume < 0.33 ? "speaker.wave.1.fill" : (volume < 0.66 ? "speaker.wave.2.fill" : "speaker.wave.3.fill")),
+                level: isMuted ? 0 : volume,
+                active: payload.kind == .volume
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 22)
+
+            Color.clear
+                .frame(width: NotchGeometry.current().notchWidth)
+
+            levelSide(
+                icon: brightness < 0.35 ? "sun.min.fill" : "sun.max.fill",
+                level: brightness,
+                active: payload.kind == .brightness
+            )
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.trailing, 22)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func levelSide(icon: String, level: Float, active: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(active ? 1 : 0.7))
+                .frame(width: 16)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.18))
+                    Capsule()
+                        .fill(.white.opacity(active ? 1 : 0.7))
+                        .frame(width: max(5, geo.size.width * CGFloat(min(max(level, 0), 1))))
+                }
+            }
+            .frame(height: 5)
+            .animation(.interpolatingSpring(stiffness: 420, damping: 22), value: level)
+        }
+        .frame(maxWidth: 110)
     }
 
     private var standardSideVerticalHUD: some View {

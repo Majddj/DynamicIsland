@@ -13,6 +13,7 @@ final class SystemHUDService {
     var outputDevices: [AudioOutputDevice] = []
     private(set) var mediaKeyTapActive = false
     var currentVolume: Float = 0.5
+    var brightnessLevel: Float = 0.5
     var isMuted: Bool = false
     var defaultOutputIcon: String {
         outputDevices.first(where: \.isDefault)?.iconName ?? "laptopcomputer"
@@ -432,6 +433,7 @@ final class SystemHUDService {
         let target = min(max(current + delta, 0), 1)
         _ = setFn(display, target)
         lastBrightness = target
+        brightnessLevel = target
         DispatchQueue.main.async {
             self.onHUD?(HUDPayload(
                 kind: .brightness,
@@ -460,6 +462,7 @@ final class SystemHUDService {
         var initial: Float = 0
         if let fn = dsGetBrightness, fn(CGMainDisplayID(), &initial) == 0 {
             lastBrightness = initial
+            brightnessLevel = initial
         }
     }
 

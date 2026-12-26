@@ -466,9 +466,6 @@ struct ExpandedView: View {
                                 Image(systemName: mode == .one ? "repeat.1" : "repeat")
                                     .font(.system(size: 15.5, weight: .semibold))
                                     .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.65))
-                                Text(mode == .off ? "Loop" : (mode == .one ? "Loop One" : "Loop All"))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.85))
                             }
                             .padding(5)
                             .contentShape(Rectangle())

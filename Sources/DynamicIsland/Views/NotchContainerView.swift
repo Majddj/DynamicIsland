@@ -255,7 +255,12 @@ struct NotchContainerView: View {
                             CompactView(viewModel: viewModel)
                                 .transition(.opacity)
                         case .hud(let payload):
-                            HUDView(payload: payload)
+                            HUDView(
+                                payload: payload,
+                                volume: viewModel.hudService.currentVolume,
+                                isMuted: viewModel.hudService.isMuted,
+                                brightness: viewModel.hudService.brightnessLevel
+                            )
                                 .transition(.opacity)
                         case .expanded(let tab):
                             ExpandedView(viewModel: viewModel, tab: tab)

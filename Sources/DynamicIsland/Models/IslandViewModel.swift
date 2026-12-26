@@ -139,19 +139,6 @@ final class IslandViewModel {
     }
 
     func presentHUD(_ payload: HUDPayload) {
-        // Volume is rendered by macOS in Control Center / native HUD only.
-        // Dynamic Island and custom Edge HUD never duplicate volume or brightness.
-        if payload.kind == .volume || payload.kind == .brightness {
-            onHideEdgeHUD?()
-            if case .hud = state {
-                hudDismissTask?.cancel()
-                withAnimation(.interpolatingSpring(stiffness: 320, damping: 28)) {
-                    state = hasActiveMedia ? .compact : .idle
-                }
-            }
-            return
-        }
-
         // Don't interrupt an open expanded panel unless it's a volume/brightness change
         if case .expanded = state { return }
 

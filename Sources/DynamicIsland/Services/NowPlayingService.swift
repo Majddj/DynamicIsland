@@ -16,6 +16,24 @@ enum PlaybackRepeatMode: Int {
         case .one: .off
         }
     }
+
+    /// MediaRemote uses 1 = off, 2 = one, 3 = all (0 = unknown). Our rawValues differ, so map explicitly.
+    var mediaRemoteValue: Int {
+        switch self {
+        case .off: 1
+        case .one: 2
+        case .all: 3
+        }
+    }
+
+    static func fromMediaRemote(_ value: Int) -> PlaybackRepeatMode? {
+        switch value {
+        case 1: .off
+        case 2: .one
+        case 3: .all
+        default: nil
+        }
+    }
 }
 
 enum FavoritePermission: String, Identifiable {
@@ -64,6 +82,8 @@ final class NowPlayingService {
     private(set) var nowPlayingProcessIdentifier: pid_t?
     private(set) var isShuffleEnabled = false
     private(set) var repeatMode: PlaybackRepeatMode = .off
+    /// Mode we asked the player for and have not yet seen confirmed in its reported state.
+    private var pendingRepeatMode: PlaybackRepeatMode?
     var lastTransitionForward: Bool = true
     var isLoadingArtwork: Bool = false
     var artworkGeneration: Int = 0
@@ -767,8 +787,16 @@ final class NowPlayingService {
         if let mode = dict["shuffleMode"] as? Int {
             isShuffleEnabled = mode != 0
         }
-        if let mode = dict["repeatMode"] as? Int, let parsedMode = PlaybackRepeatMode(rawValue: mode) {
-            repeatMode = parsedMode
+        if let mode = dict["repeatMode"] as? Int, let parsedMode = PlaybackRepeatMode.fromMediaRemote(mode) {
+            if let pending = pendingRepeatMode {
+                // Ignore stale reports until the player confirms the requested mode.
+                if parsedMode == pending {
+                    pendingRepeatMode = nil
+                    repeatMode = parsedMode
+                }
+            } else {
+                repeatMode = parsedMode
+            }
         }
         let updatedAt: Date
         if let ts = dict["timestamp"] as? Double, ts > 0 {
@@ -1002,6 +1030,7 @@ final class NowPlayingService {
     /// state; if the player ignores MediaRemote, the player's own repeat button is pressed.
     func setRepeatMode(_ mode: PlaybackRepeatMode) {
         repeatMode = mode
+        pendingRepeatMode = mode
         let bundleID = resolvedPlayerBundleID()
 
         if bundleID == "com.apple.Music" {
@@ -1014,16 +1043,19 @@ final class NowPlayingService {
             DispatchQueue.global(qos: .userInitiated).async {
                 var error: NSDictionary?
                 NSAppleScript(source: source)?.executeAndReturnError(&error)
+                if let error { print("Repeat AppleScript error: \(error)") }
             }
+            pendingRepeatMode = nil
             return
         }
 
-        sendBridgeCommand("setrepeat \(mode.rawValue)")
+        sendBridgeCommand("setrepeat \(mode.mediaRemoteValue)")
 
         guard !bundleID.isEmpty else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
-            guard let self, self.info.hasTrack, self.repeatMode != mode else { return }
-            // Player ignored the MediaRemote command: press its own repeat control.
+            guard let self, self.info.hasTrack, self.pendingRepeatMode == mode else { return }
+            // Player never confirmed the MediaRemote command: press its own repeat control.
+            self.pendingRepeatMode = nil
             DispatchQueue.global(qos: .userInitiated).async {
                 _ = Self.pressPlayerButtonViaAX(
                     bundleIDSubstring: bundleID,
